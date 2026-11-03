@@ -1,0 +1,345 @@
+// build-pake-bundle.js
+// Собирает Google Search AI (udm=50) бандл для Pake/Electron-инъекции
+// в правильном порядке.
+// Порядок взят 1:1 из ai-context-monitor/background.js
+// (chrome.scripting.registerContentScripts, id "ai-cm-google-search-intercept",
+// runAt document_start, world MAIN).
+//
+// Использование:
+//   node build-pake-bundle.js
+//   node build-pake-bundle.js --out pake-bundle.google.js
+//
+// Почему это важно: core/google-search-intercept.js использует
+// window.parseGoogleFolwrOpen и window.aiCmCommon, которые объявляются
+// в utils/google-search-folwr-parser.js и utils/intercept-common.js. Если
+// порядок нарушить, перехватчик стартует без парсера/общих утилит.
+
+'use strict';
+
+const fs = require('fs');
+const path = require('path');
+
+const extDir = path.join(__dirname, 'ai-context-monitor');
+const args = process.argv.slice(2);
+const outArg = args.indexOf('--out');
+const outFile = outArg !== -1 && args[outArg + 1]
+  ? path.resolve(args[outArg + 1])
+  : path.join(extDir, 'pake-bundle.google.js');
+
+// Точный порядок из background.js (js[] registration "ai-cm-google-search-intercept").
+const MAIN_WORLD_FILES = [
+  'utils/debug.js',
+  'utils/google-search-folwr-parser.js',
+  'utils/intercept-common.js',
+  'core/google-search-intercept.js',
+];
+
+// Страховка от регрессии: новый core/google-*.js, добавленный в расширение,
+// но забытый в списке выше, молча выпадет из бандла.
+const missingMainWorld = fs.readdirSync(path.join(extDir, 'core'))
+  .filter((name) => /^google-.*\.js$/.test(name))
+  .filter((name) => !MAIN_WORLD_FILES.includes('core/' + name));
+if (missingMainWorld.length) {
+  throw new Error(
+    'В MAIN_WORLD_FILES не включены модули: ' + missingMainWorld.join(', ') +
+    '. Добавьте их в правильном порядке (до core/google-search-intercept.js).'
+  );
+}
+
+const UI_FILES = ['content.js'];
+
+function read(rel) {
+  const abs = path.join(extDir, rel);
+  if (!fs.existsSync(abs)) throw new Error('Не найден файл: ' + abs);
+  return fs.readFileSync(abs, 'utf8');
+}
+
+function section(rel, code) {
+  return '\n\n/* ===== ' + rel + ' ===== */\n\n' + code.replace(/\s+$/, '') + '\n';
+}
+
+// Инлайн <script> в HTML: последовательность "</script" внутри строки оборвала бы
+// тег. Экранируем слэш — для JS-строки значение не меняется ("<\/script" === "</script>").
+function inlineForHtml(code) {
+  return code.split('</script').join('<\\/script');
+}
+
+// 1. Полифил chrome.* для page-world (storage/localStorage, runtime messages, tabs/action).
+let bundle = '/* AI Context Monitor — Google Search AI bundle (generated) */\n';
+bundle += '/* Chrome MV3 MAIN-world interceptors + UI, order from background.js */\n';
+bundle += section('polyfill.js', read('polyfill.js'));
+
+// 2. Relay: кэширует последний снимок и умеет повторно отдать его UI.
+//    Нужен, если первый ai-cm-full-history пришёл до инициализации content.js.
+bundle += section('pake-relay.js', `
+(function () {
+  var lastSnapshot = null;
+  try {
+    window.addEventListener('ai-cm-full-history', function (ev) {
+      try { lastSnapshot = (ev && ev.detail) ? ev.detail : null; } catch (e) { }
+    });
+  } catch (e) { }
+  window.__aiCmPackReplay = function () {
+    if (!lastSnapshot) return false;
+    try {
+      window.dispatchEvent(new CustomEvent('ai-cm-full-history', { detail: lastSnapshot }));
+      return true;
+    } catch (e) { return false; }
+  };
+})();
+`);
+
+// 3. MAIN-world перехватчики в строгом порядке зависимостей.
+for (const rel of MAIN_WORLD_FILES) {
+  bundle += section(rel, read(rel));
+}
+
+// 4. UI (content.js) после DOMReady + повторная отдача кэшированного снимка.
+let ui = UI_FILES.map((rel) => read(rel)).join('\n\n');
+
+bundle += `
+/* ===== UI bootstrap (content.js) ===== */
+(function () {
+  function replay() {
+    try { if (typeof window.__aiCmPackReplay === 'function') window.__aiCmPackReplay(); } catch (e) { }
+  }
+  function initUI() {
+    try {
+${ui}
+    } catch (e) {
+      console.error('[AI CM][pack] UI init error:', e);
+    }
+    replay();
+    setTimeout(replay, 500);
+    setTimeout(replay, 1500);
+    setTimeout(replay, 3000);
+  }
+  if (document.readyState === 'complete' || document.readyState === 'interactive') {
+    initUI();
+  } else {
+    document.addEventListener('DOMContentLoaded', initUI);
+  }
+  window.addEventListener('load', replay);
+})();
+`;
+
+// 5. Встроенная страница настроек (аналог клика по иконке расширения в Chrome).
+//    options.html + options.css + options.js инлайнятся в srcdoc-iframe: в WebView2
+//    inline-скрипты в srcdoc работают (проверено), а chrome.* даёт polyfill.
+let optionsHtml = read('options/options.html');
+optionsHtml = optionsHtml.replace(
+  '<link rel="stylesheet" href="options.css">',
+  function () { return '<style>\n' + read('options/options.css') + '\n</style>'; }
+);
+optionsHtml = optionsHtml.replace(
+  '<script src="../options.js"></script>',
+  function () {
+    // ВАЖНО: replace-функция, а не строка — иначе "$&" внутри options.js
+    // подставит сюда найденный тег и сломает инлайн-скрипт.
+    return '<script>\n' + inlineForHtml(read('polyfill.js')) + '\n</script>\n<script>\n' + inlineForHtml(read('options.js')) + '\n</script>';
+  }
+);
+optionsHtml = optionsHtml.replace(
+  '<head>',
+  '<head>\n<script>window.__AI_CM_OPTIONS_FRAME__=true;</script>'
+);
+
+bundle += section('pake-settings', `
+(function () {
+  var OPTIONS_HTML = ${JSON.stringify(optionsHtml)};
+  var overlay = null;
+
+  function closeOptions() {
+    try { document.removeEventListener('keydown', onKeyDown); } catch (e) {}
+    if (overlay && overlay.parentNode) overlay.parentNode.removeChild(overlay);
+    overlay = null;
+  }
+
+  function onKeyDown(ev) {
+    if (ev && ev.key === 'Escape') closeOptions();
+  }
+
+  // Google отдаёт страницу с CSP 'strict-dynamic' + nonce: inline-скрипты без
+  // nonce в srcdoc-iframe блокируются, и options.js не запускается (пустая
+  // статистика, экспорт disabled). Берём nonce текущей страницы и проставляем
+  // его всем inline-скриптам страницы настроек.
+  function getCspNonce() {
+    try {
+      var list = document.querySelectorAll('script[nonce]');
+      for (var i = 0; i < list.length; i++) {
+        var n = list[i].nonce || list[i].getAttribute('nonce');
+        if (n) return String(n);
+      }
+    } catch (e) {}
+    return '';
+  }
+
+  function applyCspNonce(html, nonce) {
+    if (!nonce) return html;
+    var attr = String(nonce).replace(/&/g, '&amp;').replace(/"/g, '&quot;');
+    return html.split('<script>').join('<script nonce="' + attr + '">');
+  }
+
+  function openOptions() {
+    if (overlay) return;
+    if (!document.body) { document.addEventListener('DOMContentLoaded', openOptions); return; }
+
+    overlay = document.createElement('div');
+    overlay.id = 'ai-cm-options-overlay';
+    overlay.style.cssText = 'position:fixed;inset:0;z-index:2147483646;background:rgba(17,24,39,.55);display:flex;align-items:center;justify-content:center;padding:24px;';
+
+    var frame = document.createElement('iframe');
+    frame.setAttribute('title', 'AI Context Monitor — настройки');
+    frame.style.cssText = 'width:420px;max-width:96vw;height:min(780px,92vh);border:0;border-radius:14px;background:#fff;box-shadow:0 20px 60px rgba(0,0,0,.35);';
+    frame.addEventListener('load', function () { bindFrame(frame); });
+    frame.srcdoc = applyCspNonce(OPTIONS_HTML, getCspNonce());
+
+    var close = document.createElement('button');
+    close.type = 'button';
+    close.setAttribute('aria-label', 'Закрыть настройки');
+    close.textContent = '✕';
+    close.style.cssText = 'position:absolute;top:14px;right:14px;width:36px;height:36px;border-radius:50%;border:0;background:#fff;color:#111827;font-size:18px;line-height:1;cursor:pointer;box-shadow:0 4px 12px rgba(0,0,0,.2);';
+    close.addEventListener('click', closeOptions);
+
+    overlay.addEventListener('click', function (ev) { if (ev.target === overlay) closeOptions(); });
+    overlay.appendChild(frame);
+    overlay.appendChild(close);
+    document.body.appendChild(overlay);
+    document.addEventListener('keydown', onKeyDown);
+  }
+
+  window.__aiCmOpenOptions = openOptions;
+  window.__aiCmCloseOptions = closeOptions;
+
+  function isSettingsShortcut(ev) {
+    return !!(ev && ev.ctrlKey && ev.altKey && !ev.shiftKey &&
+      (ev.code === 'Comma' || ev.key === ','));
+  }
+
+  function isWidgetShortcut(ev) {
+    return !!(ev && ev.ctrlKey && ev.altKey && !ev.shiftKey &&
+      (ev.code === 'KeyH' || ev.key === 'h' || ev.key === 'H' || ev.key === 'р' || ev.key === 'Р'));
+  }
+
+  function toggleWidget() {
+    try {
+      chrome.storage.sync.get(['showWidget'], function (res) {
+        // Скрыт -> показать, видим -> скрыть.
+        var next = !!(res && res.showWidget === false);
+        chrome.storage.sync.set({ showWidget: next });
+      });
+    } catch (e) {}
+  }
+
+  function bindFrame(frame) {
+    try {
+      var doc = frame.contentDocument;
+      if (!doc) return;
+
+      // Подсказка на случай, если индикатор скрыли и не знают, как вернуть.
+      var cb = doc.getElementById('show-widget');
+      var row = cb && cb.closest ? cb.closest('.checkbox-row') : null;
+      if (row && !doc.getElementById('ai-cm-pake-hint')) {
+        var hint = doc.createElement('div');
+        hint.id = 'ai-cm-pake-hint';
+        hint.className = 'hint';
+        hint.style.marginTop = '6px';
+        hint.textContent = 'Если индикатор скрыт: Ctrl+Alt+H — показать, Ctrl+Alt+, — настройки.';
+        row.insertAdjacentElement('afterend', hint);
+      }
+
+      // Esc и горячие клавиши внутри iframe не всплывают в родительское окно.
+      if (!frame.__aiCmKeysBound) {
+        frame.__aiCmKeysBound = true;
+        doc.addEventListener('keydown', function (ev) {
+          if (ev.key === 'Escape') {
+            ev.preventDefault();
+            closeOptions();
+          } else if (isSettingsShortcut(ev)) {
+            ev.preventDefault();
+            closeOptions();
+          } else if (isWidgetShortcut(ev)) {
+            ev.preventDefault();
+            toggleWidget();
+          }
+        }, true);
+      }
+    } catch (e) {}
+  }
+
+  document.addEventListener('keydown', function (ev) {
+    if (isSettingsShortcut(ev)) {
+      ev.preventDefault();
+      if (overlay) closeOptions(); else openOptions();
+    } else if (isWidgetShortcut(ev)) {
+      ev.preventDefault();
+      toggleWidget();
+    }
+  }, true);
+
+  function addSettingsButton() {
+    var panel = document.getElementById('ai-widget-panel');
+    if (!panel || panel.querySelector('.ai-cm-settings-btn')) return;
+    var btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'ai-cm-btn ai-cm-settings-btn';
+    btn.textContent = '⚙ Настройки расширения';
+    btn.style.cssText = 'margin-top:8px;width:100%;';
+    btn.addEventListener('click', function (ev) {
+      ev.preventDefault();
+      ev.stopPropagation();
+      openOptions();
+    });
+    panel.appendChild(btn);
+  }
+
+  function start() { setInterval(addSettingsButton, 1000); }
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', start);
+  else start();
+})();
+`);
+
+fs.writeFileSync(outFile, bundle, 'utf8');
+
+// 5. Статическая проверка порядка: зависимости Google Search AI должны быть
+//    объявлены до core/google-search-intercept.js, UI — после перехватчика.
+const positions = {};
+for (const rel of MAIN_WORLD_FILES) {
+  positions[rel] = bundle.indexOf('/* ===== ' + rel + ' ===== */');
+}
+positions.ParserExport = bundle.indexOf('window.parseGoogleFolwrOpen = parseGoogleFolwrOpen');
+positions.CommonExport = bundle.indexOf('window.aiCmCommon = api');
+positions.Intercept = bundle.indexOf('window.__aiCmGoogleSearchInterceptInstalled = true');
+positions.Ui = bundle.indexOf('/* ===== UI bootstrap');
+positions.Settings = bundle.indexOf('/* ===== pake-settings ===== */');
+
+const errors = [];
+for (const rel of MAIN_WORLD_FILES) {
+  if (positions[rel] === -1) errors.push('не найдена секция ' + rel);
+}
+if (positions.ParserExport === -1) errors.push('не найден экспорт парсера parseGoogleFolwrOpen');
+if (positions.CommonExport === -1) errors.push('не найден экспорт aiCmCommon');
+if (positions.Intercept === -1) errors.push('intercept не установлен');
+if (positions.ParserExport > positions.Intercept) errors.push('parseGoogleFolwrOpen объявлен ПОСЛЕ intercept');
+if (positions.CommonExport > positions.Intercept) errors.push('aiCmCommon объявлен ПОСЛЕ intercept');
+if (positions.Ui === -1 || positions.Ui < positions.Intercept) errors.push('UI должен идти после intercept');
+if (positions.Settings === -1 || positions.Settings < positions.Ui) errors.push('настройки должны идти после UI');
+if (bundle.indexOf('pake-think-collapse') !== -1) errors.push('DeepSeek-блок pake-think-collapse не должен попадать в Google-бандл');
+
+const order = MAIN_WORLD_FILES.map((rel) => positions[rel]);
+for (let i = 1; i < order.length; i++) {
+  if (order[i] !== -1 && order[i - 1] !== -1 && order[i] < order[i - 1]) {
+    errors.push('нарушен порядок: ' + MAIN_WORLD_FILES[i] + ' идёт после ' + MAIN_WORLD_FILES[i - 1]);
+  }
+}
+
+const bytes = Buffer.byteLength(bundle, 'utf8');
+console.log('Собрано: ' + outFile);
+console.log('Размер: ' + (bytes / 1024 / 1024).toFixed(2) + ' МБ');
+console.log('Порядок: ' + MAIN_WORLD_FILES.map((rel) => rel + '=' + positions[rel]).join(' ') +
+  ' Intercept=' + positions.Intercept + ' Ui=' + positions.Ui);
+if (errors.length) {
+  console.error('ОШИБКА ПОРЯДКА:\n - ' + errors.join('\n - '));
+  process.exit(1);
+}
+console.log('OK: Google Search AI модули объявлены до core/google-search-intercept.js');
