@@ -63,11 +63,19 @@ pake "https://www.google.com/search?udm=50" `
   --name "Google-AI-Monitor" `
   --identifier com.shtakan.googleaimonitor `
   --app-version 1.0.0 `
-  --icon .\icons\google-ai.png `
+  --icon .\icons\img.png `
   --inject .\ai-context-monitor\pake-bundle.google.js
 ```
 
 The result is `Google-AI-Monitor.msi` in the project root.
+
+Pake wraps every `--inject` JS file in `window.addEventListener('DOMContentLoaded', ...)`,
+so the bundle cannot run at `document_start` like the Chrome extension does. Google requests
+the thread history (`GET /async/folwr`) before `DOMContentLoaded`; without it the badge counts
+only the DOM text and shows a lower percentage. The bundle compensates for this: it reads the
+already-requested `/async/folwr` URL from Resource Timing and replays it through the patched
+`fetch`, which restores the full network history. The bundle is also gated to the top frame,
+like the Chrome extension's `allFrames: false`.
 
 Before testing a new build, **uninstall the previous app version**: a running process keeps
 the old bundle, and Windows may reuse the old window/icon.
@@ -135,9 +143,9 @@ Quick check after launch (CDP/DevTools): `chrome.runtime.getManifest().version` 
 
 ## Icon
 
-The app icon is `icons/google-ai.png` (taken from the extension assets). Replace it with
-your own square PNG, preferably 1024×1024 with a transparent background. Pake converts
-PNG to `.ico` automatically.
+The app icon is `icons/img.png`. Replace it with your own square PNG, preferably 1024×1024
+with a transparent background. Pake converts PNG to `.ico` automatically. The previous icons
+are kept in `icons/archive/`.
 
 ## Limitations
 
@@ -164,7 +172,7 @@ PNG to `.ico` automatically.
 - `ai-context-monitor/polyfill.js` — `chrome.*` shim for WebView2.
 - `ai-context-monitor/options/options.html`, `options.css` — settings page.
 - `ai-context-monitor/options.js` — settings logic.
-- `icons/google-ai.png` — app icon for `--icon`.
+- `icons/img.png` — app icon for `--icon`.
 - `scripts/check-version-sync.mjs` — version consistency check.
 - `PROJECT_HANDOFF.md` — architecture and project status.
 

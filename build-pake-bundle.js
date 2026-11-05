@@ -67,6 +67,16 @@ function inlineForHtml(code) {
 // 1. Полифил chrome.* для page-world (storage/localStorage, runtime messages, tabs/action).
 let bundle = '/* AI Context Monitor — Google Search AI bundle (generated) */\n';
 bundle += '/* Chrome MV3 MAIN-world interceptors + UI, order from background.js */\n';
+
+// Pake инжектит custom.js во ВСЕ фреймы (accounts.google.com, ogs.google.com и т.п.).
+// Chrome-расширение регистрирует перехватчик и content.js только в главном фрейме
+// (allFrames: false). Без гейта в каждом iframe появляется второй виджет, второй
+// polyfill и пачка ошибок Trusted Types на DOMParser — они видны в консоли и
+// мешают диагностике. Главный фрейм — единственный, где живёт диалог AI Mode.
+bundle += '\n/* ===== top-frame gate ===== */\n';
+bundle += 'var __aiCmPakeTopFrame = true;\n';
+bundle += 'try { __aiCmPakeTopFrame = (window.top === window.self); } catch (eTop) { __aiCmPakeTopFrame = false; }\n';
+bundle += 'if (__aiCmPakeTopFrame) {\n';
 bundle += section('polyfill.js', read('polyfill.js'));
 
 // 2. Relay: кэширует последний снимок и умеет повторно отдать его UI.
@@ -86,6 +96,15 @@ bundle += section('pake-relay.js', `
       return true;
     } catch (e) { return false; }
   };
+  window.__aiCmPackHasSnapshot = function () { return !!lastSnapshot; };
+  window.__aiCmPackSnapshotMeta = function () {
+    if (!lastSnapshot) return null;
+    return {
+      count: lastSnapshot.count || 0,
+      threadId: lastSnapshot.threadId || '',
+      historyComplete: lastSnapshot.historyComplete === true
+    };
+  };
 })();
 `);
 
@@ -93,6 +112,90 @@ bundle += section('pake-relay.js', `
 for (const rel of MAIN_WORLD_FILES) {
   bundle += section(rel, read(rel));
 }
+
+// 3b. Восстановление стартового /async/folwr, пропущенного из-за обёртки Pake.
+//     custom.js, собранный `pake --inject`, оборачивается в DOMContentLoaded
+//     (pake-cli combineFiles). Google успевает запросить историю раньше, и
+//     перехватчик её не видит → бейдж считает неполный DOM (заниженный %).
+//     URL уже прошедшего запроса доступен через Resource Timing — повторяем его
+//     сразу после установки перехватчика.
+bundle += section('pake-folwr-recovery', `
+(function () {
+  if (window.__aiCmPackFolwrRecoveryInstalled) return;
+  window.__aiCmPackFolwrRecoveryInstalled = true;
+
+  var startedAt = Date.now();
+  var MAX_WAIT_MS = 15000;
+  var RETRY_DELAY_MS = 700;
+  var LINE = '[AI CM][pack]';
+
+  // Cеть уже дала ПОЛНУЮ базу — восстанавливать нечего. Неполный DOM-добор
+  // (historyComplete:false) восстановление не отменяет: именно он и занижает %.
+  function hasSnapshot() {
+    try {
+      if (typeof window.__aiCmPackSnapshotMeta !== 'function') return false;
+      var meta = window.__aiCmPackSnapshotMeta();
+      return !!(meta && meta.historyComplete === true && meta.count > 0);
+    } catch (e) { return false; }
+  }
+
+  function findInitialFolwrUrl() {
+    try {
+      var list = performance.getEntriesByType('resource') || [];
+      for (var i = 0; i < list.length; i++) {
+        var name = (list[i] && list[i].name) || '';
+        if (name.indexOf('/async/folwr') !== -1) return name;
+      }
+    } catch (e) { }
+    return '';
+  }
+
+  var scheduled = '';
+  var timer = setInterval(function () {
+    if (Date.now() - startedAt > MAX_WAIT_MS) { clearInterval(timer); return; }
+    if (hasSnapshot()) { clearInterval(timer); return; }
+    var url = findInitialFolwrUrl();
+    if (!url || url === scheduled) return;
+    scheduled = url;
+    clearInterval(timer);
+    setTimeout(function () {
+      if (hasSnapshot()) return;
+      try {
+        console.log(LINE + ' стартовая история folwr не перехвачена до DOMContentLoaded — повторная загрузка');
+        var p = fetch(url, { credentials: 'include' });
+        if (p && typeof p.catch === 'function') p.catch(function () { });
+      } catch (e) { }
+    }, RETRY_DELAY_MS);
+  }, 400);
+})();
+`);
+
+// 3c. Страховка от «бейдж не появился»: content.js ставит MutationObserver
+//     только после tryInit(); при медленной отрисовке Google ходы могут
+//     появиться позже лестницы 2/4/6с. Пока виджета нет, повторно отдаём
+//     последний снимок — это снова запускает tryInit/processAndSend.
+bundle += section('pake-ui-keepalive', `
+(function () {
+  if (window.__aiCmPackUiKeepaliveInstalled) return;
+  window.__aiCmPackUiKeepaliveInstalled = true;
+  var startedAt = Date.now();
+  var MAX_WAIT_MS = 30000;
+  var attempts = 0;
+  function widgetPresent() {
+    try {
+      return !!(document.getElementById('ai-context-widget') || document.getElementById('ai-widget-panel'));
+    } catch (e) { return true; }
+  }
+  var timer = setInterval(function () {
+    attempts++;
+    if (attempts > 15 || Date.now() - startedAt > MAX_WAIT_MS || widgetPresent()) {
+      clearInterval(timer);
+      return;
+    }
+    try { if (typeof window.__aiCmPackReplay === 'function') window.__aiCmPackReplay(); } catch (e) { }
+  }, 2000);
+})();
+`);
 
 // 4. UI (content.js) после DOMReady + повторная отдача кэшированного снимка.
 let ui = UI_FILES.map((rel) => read(rel)).join('\n\n');
@@ -299,6 +402,9 @@ bundle += section('pake-settings', `
 })();
 `);
 
+// Закрываем top-frame gate, открытый перед polyfill.js.
+bundle += '\n} /* __aiCmPakeTopFrame */\n';
+
 fs.writeFileSync(outFile, bundle, 'utf8');
 
 // 5. Статическая проверка порядка: зависимости Google Search AI должны быть
@@ -312,6 +418,9 @@ positions.CommonExport = bundle.indexOf('window.aiCmCommon = api');
 positions.Intercept = bundle.indexOf('window.__aiCmGoogleSearchInterceptInstalled = true');
 positions.Ui = bundle.indexOf('/* ===== UI bootstrap');
 positions.Settings = bundle.indexOf('/* ===== pake-settings ===== */');
+positions.Recovery = bundle.indexOf('/* ===== pake-folwr-recovery ===== */');
+positions.Keepalive = bundle.indexOf('/* ===== pake-ui-keepalive ===== */');
+positions.TopGate = bundle.indexOf('var __aiCmPakeTopFrame = true;');
 
 const errors = [];
 for (const rel of MAIN_WORLD_FILES) {
@@ -324,6 +433,9 @@ if (positions.ParserExport > positions.Intercept) errors.push('parseGoogleFolwrO
 if (positions.CommonExport > positions.Intercept) errors.push('aiCmCommon объявлен ПОСЛЕ intercept');
 if (positions.Ui === -1 || positions.Ui < positions.Intercept) errors.push('UI должен идти после intercept');
 if (positions.Settings === -1 || positions.Settings < positions.Ui) errors.push('настройки должны идти после UI');
+if (positions.TopGate === -1 || positions.TopGate > positions.ParserExport) errors.push('top-frame gate должен стоять до перехватчика');
+if (positions.Recovery === -1 || positions.Recovery < positions.Intercept) errors.push('folwr-recovery должен идти после intercept');
+if (positions.Keepalive === -1 || positions.Keepalive < positions.Recovery) errors.push('ui-keepalive должен идти после folwr-recovery');
 if (bundle.indexOf('pake-think-collapse') !== -1) errors.push('DeepSeek-блок pake-think-collapse не должен попадать в Google-бандл');
 
 const order = MAIN_WORLD_FILES.map((rel) => positions[rel]);

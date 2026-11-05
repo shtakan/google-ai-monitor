@@ -3,7 +3,7 @@
 Все заметные изменения проекта. Формат — [Keep a Changelog](https://keepachangelog.com/ru/1.1.0/),
 версионирование — [Semantic Versioning](https://semver.org/lang/ru/).
 
-## [1.0.0] - 2026-11-03
+## [1.0.0] - 2026-11-05
 
 Первая упаковка Google Search AI Mode.
 
@@ -17,10 +17,21 @@
 - Встроенная панель настроек и горячие клавиши `Ctrl+Alt+,` / `Ctrl+Alt+H`.
 - Отдельные идентификаторы приложения: `Google-AI-Monitor`,
   `com.shtakan.googleaimonitor`.
-- Иконка `icons/google-ai.png`.
+- Иконка `icons/img.png` (прежние иконки — в `icons/archive/`).
 
 ### Исправлено
 
+- Бейдж занижал контекст относительно браузера: Pake оборачивает `--inject` в
+  `DOMContentLoaded`, поэтому перехватчик не видел стартовый `GET /async/folwr` и считал
+  только DOM (5.0% / 6462 токена вместо 8.4% / 10733). Добавлен `pake-folwr-recovery`:
+  URL уже выполненного запроса берётся из Resource Timing и повторяется через
+  пропатченный `fetch`. Восстановление останавливается на полном снимке
+  (`historyComplete === true`, `count > 0`).
+- Бейдж мог не появиться при медленной отрисовке Google: добавлен `pake-ui-keepalive`,
+  который до появления виджета повторно отдаёт последний снимок.
+- Бандл теперь работает только в главном фрейме (`window.top === window.self`), как
+  `allFrames: false` у Chrome-расширения: убраны второй виджет и ошибки Trusted Types
+  в `accounts.google.com`/`ogs.google.com`.
 - Панель настроек: inline-скрипты в `srcdoc`-iframe блокировались CSP Google
   (`strict-dynamic` + nonce). Теперь им проставляется nonce родительской страницы —
   статистика заполняется, кнопки экспорта активны.

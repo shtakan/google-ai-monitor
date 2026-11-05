@@ -1,7 +1,7 @@
 # PROJECT_HANDOFF — Google-AI-Monitor
 
 Базовая версия документа для продолжения работы в будущих сессиях.
-Дата фиксации: 2026-11-03 · Версия: 1.0.0 · **Статус: упаковка проверена живьём, MSI собран**.
+Дата фиксации: 2026-11-05 · Версия: 1.0.0 · **Статус: упаковка проверена живьём, MSI собран; паритет бейджа с браузером восстановлен**.
 
 ## 1. Что это
 
@@ -19,7 +19,7 @@ Chrome MV3): бейдж показывает загрузку контекста
 | Рантайм страницы | WebView2 / Chromium, `www.google.com/search?udm=50` |
 | Расширение внутри страницы | JS (Chrome MV3 `dist`), один инжектируемый бандл |
 | Сборка бандла | Node.js, `build-pake-bundle.js` (без внешних зависимостей) |
-| Установщик | MSI (генерирует Pake), иконка `icons/google-ai.png` |
+| Установщик | MSI (генерирует Pake), иконка `icons/img.png` |
 
 `node_modules/` оставлен от исходного проекта; для сборки бандла он не нужен.
 ESLint установлен только для CI/локальной проверки.
@@ -37,7 +37,7 @@ google-ai-desktop-app/
 │  ├─ polyfill.js                    # шим chrome.* для WebView2
 │  ├─ pake-bundle.google.js          # СГЕНЕРИРОВАННЫЙ бандл — не править руками
 │  └─ options/, content.js, options.js, …
-├─ icons/google-ai.png               # иконка приложения для --icon
+├─ icons/img.png                      # иконка приложения для --icon
 ├─ Google-AI-Monitor.msi             # готовый установщик (в .gitignore)
 ├─ README.md, README.ru.md, CHANGELOG.md, LICENSE, PROJECT_HANDOFF.md
 └─ scripts/check-version-sync.mjs    # проверка версий
@@ -86,11 +86,32 @@ core/google-search-intercept.js
 Затем добавляет UI (`content.js`) и встроенную страницу настроек. DeepSeek-модули и
 DeepSeek-сворачивание рассуждений в Google-бандл не входят.
 
+### Почему бандл не стартует на `document_start`
+
+`pake --inject` склеивает файлы через `combineFiles` в pake-cli и оборачивает каждый JS в
+`window.addEventListener('DOMContentLoaded', ...)`. Поэтому бандл исполняется не на
+`document_start`, а примерно на 550 мс — уже после стартового `GET /async/folwr` (~430 мс).
+Без сетевой истории бейдж считает только DOM и занижает процент (например, 5.0% / 6462
+токена вместо 8.4% / 10733).
+
+Компенсация в `build-pake-bundle.js`:
+
+- `pake-folwr-recovery` — находит URL уже выполненного `/async/folwr` в
+  `performance.getEntriesByType('resource')` и повторяет его через пропатченный `fetch`
+  сразу после установки перехватчика. Восстановление прекращается, когда пришёл полный
+  снимок (`historyComplete === true`, `count > 0`).
+- `pake-ui-keepalive` — пока виджет не появился, повторно отдаёт последний снимок через
+  `__aiCmPackReplay`, чтобы `tryInit`/`processAndSend` сработали при медленной отрисовке.
+- top-frame gate — весь бандл работает только в главном фрейме
+  (`window.top === window.self`), как `allFrames: false` у Chrome-расширения. Это убирает
+  второй виджет и ошибки Trusted Types в `accounts.google.com`/`ogs.google.com`.
+
 Сборщик падает, если:
 
 - в `core/` есть `google-*.js`, не включённый в `MAIN_WORLD_FILES`;
 - парсер или `utils/intercept-common.js` объявлены после перехватчика;
 - UI или настройки идут раньше перехватчика;
+- top-frame gate, folwr-recovery или ui-keepalive стоят не на своих местах;
 - в бандл попал `pake-think-collapse`.
 
 ## 4. Сборка
@@ -107,7 +128,7 @@ pake "https://www.google.com/search?udm=50" `
   --name "Google-AI-Monitor" `
   --identifier com.shtakan.googleaimonitor `
   --app-version 1.0.0 `
-  --icon .\icons\google-ai.png `
+  --icon .\icons\img.png `
   --inject .\ai-context-monitor\pake-bundle.google.js
 ```
 
@@ -128,6 +149,13 @@ pake "https://www.google.com/search?udm=50" `
 - `scripts/check-version-sync.mjs` — OK.
 - `npx eslint .` — 0 ошибок (2 предупреждения в upstream-файлах расширения).
 - MSI: `Google-AI-Monitor.msi` (4.21 MiB, собирается Pake).
+
+Паритет бейджа (2026-11-05): на треде из 12 ходов упакованное приложение показывало
+5.0% / 6462 токена (`netBaseMsgs=0`), а браузер — 8.4% / 10733 (`netBaseMsgs=24`).
+Причина — обёртка Pake `DOMContentLoaded` (см. раздел 3). Повторный `/async/folwr`,
+запрошенный после установки перехватчика, даёт `count=24`, `textLen=34753`,
+`historyComplete=true` и бейдж `10733 / 128000 = 8.4%`. Живой тест восстановления в
+установленном приложении подтвердил автоматический переход к 8.4%.
 
 Проверено статически:
 

@@ -1,4 +1,4 @@
-// Р—Р°РіР»СѓС€РєРё РґР»СЏ Р»РѕРіРіРµСЂР° Рё РѕС‚Р»Р°РґРѕС‡РЅС‹С… С„СѓРЅРєС†РёР№ СЂР°СЃС€РёСЂРµРЅРёСЏ
+// Заглушки для логгера и отладочных функций расширения
 if (typeof window.debugLog === 'undefined') {
   window.debugLog = function(...args) {
     console.log('[AI CM DEBUG]', ...args);
@@ -8,7 +8,7 @@ if (typeof window.__aiCmSetDebugLogs === 'undefined') {
   window.__aiCmSetDebugLogs = function() {};
 }
 
-// Р­РјСѓР»СЏС‚РѕСЂ Chrome API РґР»СЏ Pake / Tauri
+// Эмулятор Chrome API для Pake / Tauri
 (function() {
   // Бандл Pake инжектится в каждый фрейм, а страница настроек дополнительно
   // содержит inline-копию polyfill.js. Повторная инициализация создала бы
@@ -66,7 +66,7 @@ if (typeof window.__aiCmSetDebugLogs === 'undefined') {
   window.chrome.runtime.onStartup = createEventStub();
   window.chrome.runtime.lastError = null;
 
-  // РћС‚РїСЂР°РІРєР° СЃРѕРѕР±С‰РµРЅРёР№ РјРµР¶РґСѓ С„РѕРЅРѕРІС‹Рј СЃРµСЂРІРёСЃРѕРј Рё СЃС‚СЂР°РЅРёС†РµР№
+  // Отправка сообщений между фоновым сервисом и страницей
   window.chrome.runtime.sendMessage = function(message, callback) {
     return new Promise(function(resolve) {
       var responded = false;
@@ -85,7 +85,7 @@ if (typeof window.__aiCmSetDebugLogs === 'undefined') {
         try {
           listener(message, sender, sendResponse);
         } catch (e) {
-          console.error('[AI CM Polyfill] РћС€РёР±РєР° РѕР±СЂР°Р±РѕС‚С‡РёРєР°:', e);
+          console.error('[AI CM Polyfill] Ошибка обработчика:', e);
         }
       });
 
@@ -105,8 +105,8 @@ if (typeof window.__aiCmSetDebugLogs === 'undefined') {
   window.chrome.storage = window.chrome.storage || {};
   window.chrome.storage.onChanged = onChangedStub;
 
-  // РќР°СЃС‚СЂРѕР№РєРё РѕС‚РєСЂС‹РІР°СЋС‚СЃСЏ РІ iframe РїРѕРІРµСЂС… СЃС‚СЂР°РЅРёС†С‹ (Р°РЅР°Р»РѕРі РёРєРѕРЅРєРё СЂР°СЃС€РёСЂРµРЅРёСЏ).
-  // Р—Р°РїРёСЃСЊ РёР· iframe РґРѕР»Р¶РЅР° СЃСЂР°Р·Сѓ РґРѕС…РѕРґРёС‚СЊ РґРѕ content.js РІ СЂРѕРґРёС‚РµР»СЊСЃРєРѕРј РѕРєРЅРµ.
+  // Настройки открываются в iframe поверх страницы (аналог иконки расширения).
+  // Запись из iframe должна сразу доходить до content.js в родительском окне.
   var IS_OPTIONS_FRAME = (typeof window !== 'undefined') && (
     window.__AI_CM_OPTIONS_FRAME__ === true ||
     // srcdoc-iframe может не сохранить флаг (CSP/порядок парсинга), но его
@@ -150,8 +150,8 @@ if (typeof window.__aiCmSetDebugLogs === 'undefined') {
           showWidget: true,
           showBadge: true,
           enabled: true
-          // ai_cm_safe_pct_<site> РќР• Р·Р°РґР°С‘Рј: РєР°Рє Рё РІ Chrome, РїРѕСЂРѕРі РїРѕ СѓРјРѕР»С‡Р°РЅРёСЋ
-          // РЅРµ Р·Р°РґР°РЅ (100% РѕРєРЅР°), РїРѕРєР° РїРѕР»СЊР·РѕРІР°С‚РµР»СЊ СЃР°Рј РЅРµ РІС‹СЃС‚Р°РІРёС‚ РµРіРѕ РІ РїР°РЅРµР»Рё.
+          // ai_cm_safe_pct_<site> НЕ задаём: как и в Chrome, порог по умолчанию
+          // не задан (100% окна), пока пользователь сам не выставит его в панели.
         };
 
         var keysArr = Array.isArray(keys) ? keys : (typeof keys === 'object' && keys !== null ? Object.keys(keys) : [keys]);
@@ -216,7 +216,7 @@ if (typeof window.__aiCmSetDebugLogs === 'undefined') {
     };
   }
 
-  // session: РєР°Рє РІ Chrome вЂ” РѕС‚РґРµР»СЊРЅРѕРµ С…СЂР°РЅРёР»РёС‰Рµ (BYOK-РєР»СЋС‡Рё РЅРµ РґРѕР»Р¶РЅС‹ РїРѕРїР°РґР°С‚СЊ РІ local)
+  // session: как в Chrome — отдельное хранилище (BYOK-ключи не должны попадать в local)
   if (!window.chrome.storage.session) {
     window.chrome.storage.session = {
       get: function(keys, callback) {
@@ -289,7 +289,7 @@ if (typeof window.__aiCmSetDebugLogs === 'undefined') {
   window.chrome.tabs.query = function(q, cb) {
     var href = (typeof location !== 'undefined' ? location.href : '');
     var title = (typeof document !== 'undefined' ? document.title : '');
-    // РќР°СЃС‚СЂРѕР№РєРё Р¶РёРІСѓС‚ РІ srcdoc-iframe: Р°РєС‚РёРІРЅР°СЏ "РІРєР»Р°РґРєР°" вЂ” СЌС‚Рѕ СЂРѕРґРёС‚РµР»СЊСЃРєР°СЏ СЃС‚СЂР°РЅРёС†Р°.
+    // Настройки живут в srcdoc-iframe: активная "вкладка" — это родительская страница.
     if (IS_OPTIONS_FRAME) {
       try { if (parent && parent.location) href = parent.location.href; } catch (e) {}
       try { if (parent && parent.document) title = parent.document.title; } catch (e) {}

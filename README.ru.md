@@ -59,15 +59,18 @@ node .\build-pake-bundle.js
 node --check .\ai-context-monitor\pake-bundle.google.js
 
 # 2. Приложение + MSI
-pake "https://www.google.com/search?udm=50" `
-  --name "Google-AI-Monitor" `
-  --identifier com.shtakan.googleaimonitor `
-  --app-version 1.0.0 `
-  --icon .\icons\google-ai.png `
-  --inject .\ai-context-monitor\pake-bundle.google.js
+pake "https://www.google.com/search?udm=50" --name "Google-AI-Monitor" --identifier com.shtakan.googleaimonitor --app-version 1.0.0 --icon .\icons\img.png --inject .\ai-context-monitor\pake-bundle.google.js
 ```
 
 Результат — `Google-AI-Monitor.msi` в корне проекта.
+
+Pake оборачивает каждый `--inject` JS в `window.addEventListener('DOMContentLoaded', ...)`,
+поэтому бандл не может стартовать на `document_start`, как это делает Chrome-расширение.
+Google запрашивает историю треда (`GET /async/folwr`) раньше `DOMContentLoaded`; без неё
+бейдж считает только текст DOM и показывает заниженный процент. Бандл компенсирует это:
+берёт URL уже выполненного `/async/folwr` из Resource Timing и повторяет запрос через
+пропатченный `fetch` — сетевая история восстанавливается полностью. Дополнительно бандл
+работает только в главном фрейме, как `allFrames: false` у Chrome-расширения.
 
 Перед проверкой новой сборки **удалите старую версию приложения**: работающий процесс
 держит прежний бандл, а Windows может показать старое окно/иконку.
@@ -136,9 +139,9 @@ pake "https://www.google.com/search?udm=50" `
 
 ## Иконка
 
-Иконка приложения — `icons/google-ai.png` (взята из ресурсов расширения). Её можно
-заменить своей: квадратный PNG, лучше 1024×1024, прозрачный фон. Pake сам конвертирует
-PNG в `.ico`.
+Иконка приложения — `icons/img.png`. Её можно заменить своей: квадратный PNG, лучше
+1024×1024, прозрачный фон. Pake сам конвертирует PNG в `.ico`. Прежние иконки лежат в
+`icons/archive/`.
 
 ## Ограничения
 
@@ -165,7 +168,7 @@ PNG в `.ico`.
 - `ai-context-monitor/polyfill.js` — шим `chrome.*` для WebView2.
 - `ai-context-monitor/options/options.html`, `options.css` — страница настроек.
 - `ai-context-monitor/options.js` — логика настроек.
-- `icons/google-ai.png` — иконка приложения для `--icon`.
+- `icons/img.png` — иконка приложения для `--icon`.
 - `scripts/check-version-sync.mjs` — проверка согласованности версий.
 - `PROJECT_HANDOFF.md` — архитектура и статус проекта.
 
