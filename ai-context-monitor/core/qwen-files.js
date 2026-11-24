@@ -120,13 +120,13 @@
     try { return JSON.parse(raw); } catch (eBd) { return null; }
   }
 
-  // Диагностика: канал B (utils/debug.js) — bare console.warn запрещён стражем
+  // Диагностика: канал B (utils/debug.ts) — bare console.warn запрещён стражем
   // tests/no-bare-console-warn.test.js. Тег получает префикс qwen-files-.
   function qfDiag(tag, fields) {
     try {
       if (typeof aiCmDiagLine === 'function') { aiCmDiagLine('qwen-files-' + tag, fields); return; }
       if (D && typeof D.diagLine === 'function') D.diagLine('files-' + tag, fields);
-    } catch (eDiag) { }
+    } catch (eDiag) { /* ignore */ }
   }
 
   function qfWarn(tag, msg, e) {
@@ -368,7 +368,7 @@
   function qfHeader(res, name) {
     try {
       if (res && res.headers && typeof res.headers.get === 'function') return qfStr(res.headers.get(name));
-    } catch (eH) { }
+    } catch (eH) { /* ignore */ }
     return '';
   }
 

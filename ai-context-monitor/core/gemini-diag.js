@@ -19,7 +19,7 @@
 // копии формулы. Связное ядро (network/parser/pagination/loader) живёт там же.
 //
 // Порядок подключения (core/background.js, registerSafe для перехватчика Gemini,
-// document_start, world MAIN): utils/debug.js -> utils-парсеры -> hidden-scroll ->
+// document_start, world MAIN): utils/debug.ts -> utils-парсеры -> hidden-scroll ->
 // ЭТОТ ФАЙЛ -> core/gemini-intercept.js. Экспорт: window.AiCmGeminiDiag + module.exports.
 // =============================================================================
 
@@ -94,7 +94,7 @@
           idx = pos + kw.length;
         }
       }
-    } catch (e) { }
+    } catch (e) { /* ignore */ }
   }
 
   function aiCmEnsureColdWindow() {
@@ -103,7 +103,7 @@
     coldStartWindowStart = Date.now();
     coldStartConvId = D.getConvId();
     coldStartSourcesSeen = [];
-    if (coldStartEndTimer) { try { clearTimeout(coldStartEndTimer); } catch (e) { } coldStartEndTimer = null; }
+    if (coldStartEndTimer) { try { clearTimeout(coldStartEndTimer); } catch (e) { /* ignore */ } coldStartEndTimer = null; }
     coldStartEndTimer = setTimeout(function () {
       var turns = D.aiCmOrderedTurns();
       var fe = D.aiCmDiagTurnEdge(turns, 'first');

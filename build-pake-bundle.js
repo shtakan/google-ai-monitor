@@ -9,10 +9,11 @@
 //   node build-pake-bundle.js
 //   node build-pake-bundle.js --out pake-bundle.google.js
 //
-// Почему это важно: core/google-search-intercept.js использует
-// window.parseGoogleFolwrOpen и window.aiCmCommon, которые объявляются
-// в utils/google-search-folwr-parser.js и utils/intercept-common.js. Если
-// порядок нарушить, перехватчик стартует без парсера/общих утилит.
+// Почему это важно: в 2.2.0 core/google-search-intercept.js несёт встроенные
+// helper-функции (intercept-common больше не отдельный файл) и использует
+// только window.parseGoogleFolwrOpen / window.GoogleFolwrUtils из
+// utils/google-search-folwr-parser.js. Если порядок нарушить, перехватчик
+// стартует без парсера.
 
 'use strict';
 
@@ -30,7 +31,8 @@ const outFile = outArg !== -1 && args[outArg + 1]
 const MAIN_WORLD_FILES = [
   'utils/debug.js',
   'utils/google-search-folwr-parser.js',
-  'utils/intercept-common.js',
+  // 2.2.0: intercept-common встроен в core/google-search-intercept.js,
+  // отдельного файла в поставке больше нет.
   'core/google-search-intercept.js',
 ];
 
@@ -413,9 +415,8 @@ const positions = {};
 for (const rel of MAIN_WORLD_FILES) {
   positions[rel] = bundle.indexOf('/* ===== ' + rel + ' ===== */');
 }
-positions.ParserExport = bundle.indexOf('window.parseGoogleFolwrOpen = parseGoogleFolwrOpen');
-positions.CommonExport = bundle.indexOf('window.aiCmCommon = api');
-positions.Intercept = bundle.indexOf('window.__aiCmGoogleSearchInterceptInstalled = true');
+positions.ParserExport = bundle.indexOf('window.parseGoogleFolwrOpen');
+positions.Intercept = bundle.indexOf('window.__aiCmGoogleSearchInterceptInstalled');
 positions.Ui = bundle.indexOf('/* ===== UI bootstrap');
 positions.Settings = bundle.indexOf('/* ===== pake-settings ===== */');
 positions.Recovery = bundle.indexOf('/* ===== pake-folwr-recovery ===== */');
@@ -427,10 +428,8 @@ for (const rel of MAIN_WORLD_FILES) {
   if (positions[rel] === -1) errors.push('не найдена секция ' + rel);
 }
 if (positions.ParserExport === -1) errors.push('не найден экспорт парсера parseGoogleFolwrOpen');
-if (positions.CommonExport === -1) errors.push('не найден экспорт aiCmCommon');
 if (positions.Intercept === -1) errors.push('intercept не установлен');
 if (positions.ParserExport > positions.Intercept) errors.push('parseGoogleFolwrOpen объявлен ПОСЛЕ intercept');
-if (positions.CommonExport > positions.Intercept) errors.push('aiCmCommon объявлен ПОСЛЕ intercept');
 if (positions.Ui === -1 || positions.Ui < positions.Intercept) errors.push('UI должен идти после intercept');
 if (positions.Settings === -1 || positions.Settings < positions.Ui) errors.push('настройки должны идти после UI');
 if (positions.TopGate === -1 || positions.TopGate > positions.ParserExport) errors.push('top-frame gate должен стоять до перехватчика');

@@ -40,7 +40,7 @@
 // и порядок ходов в файле перестал бы расти.
 //
 // Порядок подключения (core/background.js, registerSafe 'ai-cm-deepseek-intercept-v4',
-// document_start, world MAIN): utils/debug.js -> core/deepseek-diag.js -> ЭТОТ ФАЙЛ ->
+// document_start, world MAIN): utils/debug.ts -> core/deepseek-diag.js -> ЭТОТ ФАЙЛ ->
 // core/deepseek-intercept.js. До связки на window.AiCmDeepseekNetsync лежит только
 // __bind; после связки Fn заполнен 5 функциями, а ядро раздаёт 2 из них
 // форвардерами по прежним именам (liveTurnRecord, netSyncNeeded — function
@@ -114,6 +114,8 @@
   // Per-turn выбор текста: EQUAL → live (байт-в-байт то же); MIDDLE-HOLE*/TAIL-CUT → сетевой
   // (он полнее: live потерял середину/хвост — сигнатура O-18); LIVE-EXTRA/DIFF-OTHER → live
   // (сеть короче либо различие не классифицировано — молча не заменяем); ONE-SIDE → live.
+  // LIVE-ANSWER-EMPTY (Firefox): live-ход финализировался с ПУСТЫМ answer (гонка пустого
+  // ответа), а сетевой снимок несёт непустой ответ — сетевой текст хода НЕ затирается.
   function exportComposeTurns() {
     var verdicts = {};
     var bump = function (v) { verdicts[v] = (verdicts[v] || 0) + 1; };
@@ -124,6 +126,15 @@
         id = ids[i]; t = turnsMap[id]; lv = liveTurns[id];
         if (!t) continue;
         if (!lv) { bump('ONE-SIDE'); continue; }                    // ход только из сети
+        // Firefox: live-ход финализировался с пустым answer (гонка пустого ответа), а
+        // сетевой снимок ответ нёс — сетевой текст хода не затираем (LIVE-ANSWER-EMPTY).
+        // Пробельный answer ответом не считается: пустая строка и одни пробелы — одно и то же.
+        if (String(lv.answer || '').trim() === '' && String(t.answer || '').trim() !== '') {
+          bump('LIVE-ANSWER-EMPTY');
+          console.log('[deepseek-intercept] экспорт: ход ' + String(id).slice(0, 8) +
+            ' — live answer пуст, но сетевой ответ непустой (LIVE-ANSWER-EMPTY), берём сеть');
+          continue;                                                  // остаётся сетевой текст
+        }
         v = diagVerdict(lv.text, t.text);                            // lt=live, nt=net
         bump(v.verdict);
         if (v.verdict === 'MIDDLE-HOLE' || v.verdict === 'MIDDLE-HOLE-PARTIAL' || v.verdict === 'TAIL-CUT') {
@@ -198,7 +209,7 @@
             count: turns, textLen: '(вне области)'
           });
         }
-      } catch (eO22s1467) { }
+      } catch (eO22s1467) { /* ignore */ }
       emitBaseSnapshot(Math.max(lastBaseServerTokens || 0, sseRealtimeFinalTokens || 0), sseModelType || lastBaseChatMode);
       res.ok = turns > 0; res.reason = 'merged';
       console.log('[deepseek-intercept] экспорт: сетевой дозапрос применён — ходов в базе=' + turns +
@@ -220,7 +231,7 @@
     function reply(status) {
       if (done) return;
       done = true;
-      try { clearTimeout(timer); } catch (eT) { }
+      try { clearTimeout(timer); } catch (eT) { /* ignore */ }
       try {
         window.dispatchEvent(new CustomEvent('ai-cm-deepseek-net-sync-done', {
           detail: {
@@ -276,7 +287,7 @@
         exportNetSync(d.requestId, d.convId || currentConvId || getConvId() || '', d.timeoutMs);
       } catch (eNs) { swallowSoft(eNs, 'deepseek:netSyncBridge'); }
     });
-  } catch (eNetBridge) { }
+  } catch (eNetBridge) { /* ignore */ }
 
       Fn.liveTurnRecord = liveTurnRecord;
       Fn.netSyncNeeded = netSyncNeeded;

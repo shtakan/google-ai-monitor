@@ -19,7 +19,7 @@
 // ОСТАЛИСЬ в core/gemini-intercept.js: это разные темы, и состояние у них общее с ядром.
 //
 // Порядок подключения (core/background.js, registerSafe для перехватчика Gemini,
-// document_start, world MAIN): utils/debug.js -> utils-парсеры -> hidden-scroll ->
+// document_start, world MAIN): utils/debug.ts -> utils-парсеры -> hidden-scroll ->
 // diag -> ЭТОТ ФАЙЛ -> core/gemini-intercept.js. Экспорт: window.AiCmGeminiRpc + module.exports.
 // =============================================================================
 
@@ -34,11 +34,15 @@
   // batchexecute-запросы генерации не проходят isIngestRpc. Walker'ы — в utils/gemini-intercept-logic.js
   // (extractStreamUserTurn / extractStreamModelTurn). Дедуп — через turnsMap внутри существующего ingest;
   // курсор пагинации, loader и основной пайплайн (src=passive/vf5/pag) НЕ трогаем.
-  var STREAM_USER_RPCIDS = { I4z33b: 1 };
-  var STREAM_MODEL_RPCIDS = { Bsxleb: 1 };
+  var STREAM_USER_RPCIDS = { I4z33b: 1, aPya6c: 1 };
+  var STREAM_MODEL_RPCIDS = { Bsxleb: 1, TUa2Cd: 1 };
+
+  function isBatchexecuteRpc(url) {
+    return !!url && url.indexOf('batchexecute') !== -1;
+  }
 
   function isHistoryRpc(url) {
-    return !!url && url.indexOf('batchexecute') !== -1 && url.indexOf('hNvQHb') !== -1;
+    return isBatchexecuteRpc(url) && url.indexOf('hNvQHb') !== -1;
   }
 
   // v50: инкрементальный фид текущего чата. В открытом чате новый ход (user+ответ) приходит
@@ -50,7 +54,7 @@
     if (!url || url.indexOf('batchexecute') === -1) return false;
     if (url.indexOf('hNvQHb') !== -1) return false; // история уже обрабатывается isHistoryRpc
     var u = url;
-    try { u = decodeURIComponent(url); } catch (e) { }
+    try { u = decodeURIComponent(url); } catch (e) { /* ignore */ }
     return u.indexOf('/app/') !== -1;
   }
 
@@ -65,7 +69,7 @@
       if (m) {
         try { return decodeURIComponent(m[1]); } catch (e) { return m[1]; }
       }
-    } catch (e) { }
+    } catch (e) { /* ignore */ }
     return '';
   }
 
@@ -86,7 +90,7 @@
     try {
       if (typeof window !== 'undefined' && window.GeminiInterceptLogic && window.GeminiInterceptLogic.extractStreamUserTurn) return window.GeminiInterceptLogic;
       if (typeof self !== 'undefined' && self.GeminiInterceptLogic && self.GeminiInterceptLogic.extractStreamUserTurn) return self.GeminiInterceptLogic;
-    } catch (e) { }
+    } catch (e) { /* ignore */ }
     return null;
   }
 
@@ -124,7 +128,7 @@
       if (typeof Request !== 'undefined' && input instanceof Request && input.headers && typeof input.headers.forEach === 'function') {
         input.headers.forEach(function (v, k) { h[k] = v; });
       }
-    } catch (e) { }
+    } catch (e) { /* ignore */ }
     try {
       if (init && init.headers) {
         var hh = init.headers;
@@ -132,7 +136,7 @@
         else if (Array.isArray(hh)) { for (var i = 0; i < hh.length; i++) if (hh[i] && hh[i][0]) h[hh[i][0]] = hh[i][1]; }
         else if (typeof hh === 'object') { for (var k in hh) h[k] = hh[k]; }
       }
-    } catch (e) { }
+    } catch (e) { /* ignore */ }
     return h;
   }
 
@@ -145,6 +149,14 @@
   function parseReqIdFromUrl(url) {
     var m = url.match(/[?&]_reqid=(\d+)/);
     return m ? parseInt(m[1], 10) : 0;
+  }
+
+  /** Строка из window.WIZ_global_data (MAIN-мир Gemini): at/bl/f.sid для активного RPC. */
+  function wizStr(field) {
+    try {
+      var w = (typeof window !== 'undefined') ? window.WIZ_global_data : null;
+      return (w && typeof w[field] === 'string') ? w[field] : '';
+    } catch (e) { return ''; }
   }
 
   // v20: извлечение convId из тела batchexecute POST-запроса.
@@ -188,7 +200,7 @@
           ' b64=' + (/^[A-Za-z0-9+/=]+$/.test(diagCur) ? 'yes' : 'no') +
           ' convId=' + (D.getConvId() || '(none)'));
       }
-    } catch (e) { }
+    } catch (e) { /* ignore */ }
   }
 
   // v72diag: кандидат курсора из rest оборвавшего шага (base64, len>=40, вне turns)
@@ -221,7 +233,12 @@
   // (посегментно — у значения бывает больше одной точки: 3.10 > 3.9, а не parseFloat);
   // 2) при равной версии — семейство pro > ultra > flash; 3) внутри семейства — вариант
   // без -lite; 4) иначе первое вхождение (выбор стабилен и не зависит от порядка кода).
-  var MODEL_SLUG_RE = /gemini-[\d.]+-(?:flash|pro|ultra)(?:-lite)?/gi;
+  // v2.0.33: слаг модели НЕ матчится внутри большего слова/имени файла. Раньше
+  // «-gemini-3.1-Pro-2026» (имя автоэкспорта в тексте чата) отдавал gemini-3.1-pro,
+  // и бейдж в режиме «Авто» залипал на этой модели — петля «имя файла → сеть → модель».
+  // (?<![\w-]) и (?![\w-]) отсекают слаг с дефисом/словом по краям, а версия состоит
+  // только из цифр и точек (\d+(?:\.\d+)*), поэтому дефисные даты/имена файлов не проходят.
+  var MODEL_SLUG_RE = /(?<![\w-])(gemini-\d+(?:\.\d+)*-(?:flash|pro|ultra)(?:-lite)?)(?![\w-])/gi;
   var MODEL_FAMILY_RANK = { pro: 3, ultra: 2, flash: 1 };
 
   function modelVersionParts(slug) {
@@ -274,41 +291,111 @@
     return best;
   }
 
+  function buildWizBaseUrl(convId) {
+    try {
+      var origin = (typeof location !== 'undefined' && location.origin) ? location.origin : 'https://gemini.google.com';
+      var path = (typeof location !== 'undefined' && location.pathname) ? location.pathname : ('/u/1/app/' + convId);
+      var bl = wizStr('cfb2h');
+      var sid = wizStr('FdrFJe');
+      var hl = 'en';
+      try { hl = String(document.documentElement.lang || navigator.language || 'en').split('-')[0] || 'en'; } catch (eHl) { hl = 'en'; }
+      var u = origin + '/_/BardChatUi/data/batchexecute?rpcids=hNvQHb&source-path=' + encodeURIComponent(path);
+      if (bl) u += '&bl=' + encodeURIComponent(bl);
+      if (sid) u += '&f.sid=' + encodeURIComponent(sid);
+      u += '&hl=' + encodeURIComponent(hl) + '&rt=c';
+      return u;
+    } catch (eWizUrl) { return ''; }
+  }
+
+  /**
+   * Перед активным hNvQHb: добрать at/headers/url из WIZ_global_data, если в новом чате
+   * ещё не было ни одного hNvQHb-запроса. at = SNlM0e, bl = cfb2h, f.sid = FdrFJe.
+   */
+  function ensureActiveMeta() {
+    try {
+      if (!D) return false;
+      var cid = (typeof D.getConvId === 'function') ? (D.getConvId() || '') : '';
+      if (!D.lastAtEncoded) D.lastAtEncoded = wizStr('SNlM0e');
+      // Обязательный минимум подтверждён разведкой: form-urlencoded + x-same-domain.
+      var hOk = { ct: false, sd: false };
+      for (var hk in D.lastHeaders) {
+        var hl = String(hk).toLowerCase();
+        if (hl === 'content-type') hOk.ct = true;
+        else if (hl === 'x-same-domain') hOk.sd = true;
+      }
+      if (!hOk.ct || !hOk.sd) {
+        var hf = {};
+        for (var fk in D.lastHeaders) hf[fk] = D.lastHeaders[fk];
+        if (!hOk.ct) hf['content-type'] = 'application/x-www-form-urlencoded;charset=UTF-8';
+        if (!hOk.sd) hf['x-same-domain'] = '1';
+        D.lastHeaders = hf;
+      }
+      if (!D.lastBaseUrl && cid) D.lastBaseUrl = buildWizBaseUrl(cid);
+      return !!(D.lastAtEncoded && D.lastBaseUrl && D.lastHeaders);
+    } catch (eEnsure) { return false; }
+  }
+
   function rememberSiteMeta(url, headers, bodyStr) {
-    if (!isHistoryRpc(url)) return;
-    diagCursorFromBody(bodyStr); // v72diag: курсор тела запроса (только лог)
+    // Шаблон активного RPC запоминаем с ЛЮБОГО batchexecute, а не только hNvQHb:
+    // в новом чате history-RPC ещё нет, но at/headers/base нужны уже после первого ответа.
+    if (!isBatchexecuteRpc(url)) return;
+    if (isHistoryRpc(url)) diagCursorFromBody(bodyStr); // v72diag: курсор тела запроса (только лог)
     if (headers) {
       var keys = Object.keys(headers);
-      if (keys.length) D.lastHeaders = headers;
+      if (keys.length) {
+        // Не теряем заголовки истории при более бедном наборе у соседнего RPC.
+        var merged = {};
+        for (var mk in D.lastHeaders) merged[mk] = D.lastHeaders[mk];
+        for (var i = 0; i < keys.length; i++) merged[keys[i]] = headers[keys[i]];
+        D.lastHeaders = merged;
+      }
     }
     var at = parseAtFromBody(bodyStr);
     if (at) D.lastAtEncoded = at;
-    D.lastBaseUrl = url;
+    // Предпочитаем настоящий history-URL; иначе любой batchexecute (buildActiveUrl заменит rpcids).
+    if (!D.lastBaseUrl || isHistoryRpc(url)) D.lastBaseUrl = url;
     var rid = parseReqIdFromUrl(url);
     if (rid) D.lastReqId = rid;
   }
 
   function buildActiveBodyWith(token) {
     var convId = D.getConvId();
+    var at = D.lastAtEncoded || wizStr('SNlM0e');
+    if (!convId || !at) return '';
     var slots = ['c_' + convId, 10, token, 1, [0], [4], null, 1];
     var inner = JSON.stringify(slots);
     var outer = [[['hNvQHb', inner, null, 'generic']]];
-    return 'f.req=' + encodeURIComponent(JSON.stringify(outer)) + '&at=' + D.lastAtEncoded + '&';
+    return 'f.req=' + encodeURIComponent(JSON.stringify(outer)) + '&at=' + at + '&';
   }
 
   function buildActiveBody() { return buildActiveBodyWith(null); }
 
   function buildActiveUrl() {
     D.activeSeq++;
-    var base = D.lastReqId || 1000000;
-    var next = base + D.activeSeq * 7;
-    if (/_reqid=\d+/.test(D.lastBaseUrl)) return D.lastBaseUrl.replace(/_reqid=\d+/, '_reqid=' + next);
-    return D.lastBaseUrl + (D.lastBaseUrl.indexOf('?') === -1 ? '?' : '&') + '_reqid=' + next;
+    // lastBaseUrl может быть любым batchexecute нового чата — для снимка нужен hNvQHb.
+    var base = D.lastBaseUrl;
+    if (!base) return '';
+    if (/[?&]rpcids=/.test(base)) base = base.replace(/([?&])rpcids=[^&]*/, '$1rpcids=hNvQHb');
+    else base += (base.indexOf('?') === -1 ? '?' : '&') + 'rpcids=hNvQHb';
+    // source-path несёт chat-path: после ответа новый чат уже /app/<convId>, а шаблон
+    // мог быть снят с запроса до смены URL.
+    try {
+      var path = (typeof location !== 'undefined' && location.pathname) ? location.pathname : '';
+      if (path) {
+        var encPath = encodeURIComponent(path);
+        if (/[?&]source-path=/.test(base)) base = base.replace(/([?&])source-path=[^&]*/, '$1source-path=' + encPath);
+        else base += (base.indexOf('?') === -1 ? '?' : '&') + 'source-path=' + encPath;
+      }
+    } catch (ePath) { /* ignore */ }
+    var next = (D.lastReqId || 1000000) + D.activeSeq * 7;
+    if (/_reqid=\d+/.test(base)) return base.replace(/_reqid=\d+/, '_reqid=' + next);
+    return base + (base.indexOf('?') === -1 ? '?' : '&') + '_reqid=' + next;
   }
 
   // ---- экспорт (UMD-паттерн: браузер + Node для тестов) ----
   var Api = {
     __bind: __bind,
+    isBatchexecuteRpc: isBatchexecuteRpc,
     isHistoryRpc: isHistoryRpc,
     isConversationFeedRpc: isConversationFeedRpc,
     isIngestRpc: isIngestRpc,
@@ -325,6 +412,7 @@
     shadowCursorFromRest: shadowCursorFromRest,
     captureModelSlugFromBody: captureModelSlugFromBody,
     rememberSiteMeta: rememberSiteMeta,
+    ensureActiveMeta: ensureActiveMeta,
     buildActiveBodyWith: buildActiveBodyWith,
     buildActiveBody: buildActiveBody,
     buildActiveUrl: buildActiveUrl,

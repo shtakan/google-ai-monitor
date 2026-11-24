@@ -1,127 +1,471 @@
-// v69 (единый источник правды полноты): полнота базы определяется ОДНИМ оракулом —
-//   completenessOracle: (серверный курсор пагинации исчерпан, подтверждён probe) И
-//   (firstMsgHash базы == firstMsgHash первой страницы сервера). DOM-эвристики
-//   (scrollEngaged/topReached/hide-applied) больше НЕ взводят baseComplete — только
-//   диагностические логи. Watchdog после каждого data-complete делает probe первой
-//   страницы; несовпадение firstMsgHash → дозапуск лоадера (≤3 ретраев). Фикс бага
-//   «холодное открытие → неполная история без ручного скролла»: полнота перестала
-//   зависеть от нескольких независимых эвристик.
 
-// core/gemini-intercept.js  (v26 = v25 + пол (floor) через sessionStorage, чтобы индикатор
-// не падал после F5/переоткрытия, когда загрузочный снапшот содержит меньше ходов, чем живая сессия;
-// floor сохраняется при каждом EMIT с historyFullByQuiet=true, восстанавливается при загрузке)
-// Перехватчик Gemini в МИРЕ САЙТА (world: "MAIN"), document_start. Регистрация — background.js.
-// В этом шаге меняется ТОЛЬКО этот файл. content.js (v1.18) / background / manifest / адаптеры / model-config — НЕ ТРОГАТЬ.
-//
-// v18 (фикс запуска тихой пагинации): в v17 при добавлении сброса чата была потеряна строка
-//   `pendingCursor = extractCursor(turns);` в handleOuter. Из-за этого extractCursor (которая находит
-//   opaque-курсор в ответе — рентген его видел: turn1 len=305 "tCt4BAee…") НИКОГДА не вызывалась,
-//   pendingCursor всегда оставался null, и тихий цикл не стартовал → всегда фолбэк на автоскролл →
-//   недетерминированная полная история → разница % между переключением чата и F5.
-//   Фикс: добавлена одна строка в handleOuter после рентгена. Теперь pendingCursor заполняется реальным
-//   курсором из ответа, тихий цикл стартует и идёт по цепочке курсоров, собирая полную историю детерминированно
-//   (без автоскролла). Это должно устранить разницу переключение/F5, потому что оба сценария будут собирать
-//   историю по серверным курсорам, а не по DOM-скроллу.
-//
-// v17 (фикс «перекрёстного накопления» между чатами): Gemini — SPA, переключение чатов идёт без
-//   перезагрузки страницы через history.pushState/replaceState (+popstate). Накопители перехватчика
-//   (turnsMap/attachSeen/attachTokens/счётчики/флаги) раньше жили всю жизнь страницы и перетекали из чата A
-//   в чат B при переключении → индикатор стартовал на B с чужим багажом (завышенное первое показание).
-//   Теперь: оборачиваем pushState/replaceState, слушаем popstate; при смене convId в /app/<id> вызываем
-//   resetForNewConversation() — чистим накопители и диспатчим 'ai-cm-conversation-changed' для виджета.
-//   Сброс срабатывает ТОЛЬКО при смене id чата (не на любой pushState), поэтому внутри одного чата ничего
-//   не моргает. При полной загрузке (F5/закладка) скрипт и так стартует чистым — логика закрывает именно SPA-зазор.
-//   Метаданные сайта (заголовки/at) НЕ сбрасываем — они валидны для любого чата; convId для активного запроса
-//   берётся из location.pathname в getConvId(), поэтому virtual-f5 автоматически бьёт в новый чат.
-//
-// v19: детерминированная полная история при SPA-переключении. При переключении чата сайт не всегда шлёт
-//   загрузочный hNvQHb (пассивный снимок), поэтому тихая пагинация раньше стартовала недетерминированно.
-//   Когда пассивного снимка нет, vf5-ответ содержит opaque-курсор (pendingCursor), но блок запуска
-//   пагинации проверял !fromVirtualF5 — поэтому курсор игнорировался, и база оставалась vf5-хвостом
-//   с неполными вложениями (наблюдено 37.8% при переключении против 41.7% после F5).
-//   Теперь: в ingest добавлен отдельный блок для fromVirtualF5 — если история ещё не собрана
-//   (!historyFullByQuiet), тихий цикл не активен (!quietActive) и в ответе есть курсор (pendingCursor),
-//   запускаем paginateLoop. quietDecisionMade взводится сразу, чтобы пассивная ветка не стартовала
-//   второй параллельный цикл при задержке пассивного ответа. Это закрывает лотерею: vf5 сам доберёт
-//   старшее по курсору.
-//
-// v20: гард по convId на пассивную ловлю hNvQHb + защита автоскролла в переходном окне.
-//   При переключении чата ответ на запрос старого чата может прийти после resetForNewConversation()
-//   и лечь в базу нового чата (лишний ход, чужие вложения, завышенный процент). Vf5 этой болезнью
-//   не страдает (строит запрос по getConvId из текущего location), но пассивная ловля (fetch/XHR)
-//   вызывает ingest без проверки convId. Теперь: из тела запроса извлекаем reqConvId (двойной
-//   JSON.parse: decode f.req → outer[0][0][1] → inner-строка → slots[0] без 'c_'), сохраняем
-//   в замыкании/this.__aiCm, в обработчике ответа перед ingest сравниваем с currentConvId;
-//   при несовпадении ответ игнорируется целиком. Дополнительно: флаг autoScrollBlocked запрещает
-//   автоскролл после сброса чата, пока не придёт первый валидный (гарднутый) снимок нового чата;
-//   таймаут 5000 мс принудительно снимает блокировку, чтобы индикатор не завис на 0% при кешевом
-//   роутинге без сети.
-//
-// v21: закрытие слепоты fetch-гарда для Request-объектов. В v20 тело запроса извлекалось только
-//   из init.body (строка); когда запрос — Request-объект (input instanceof Request), bodyStr
-//   оставался '', convIdFromBody('') → '', и null-деградация пропускала чужой ответ.
-//   Теперь: клонируем Request и читаем тело клона через .text() параллельно originalFetch
-//   (не задерживая сетевой запрос); результат в reqConvIdPromise всегда резолвится строкой
-//   (catch → ''). В обработчике ответа гард ждёт reqConvIdPromise.then() перед ingest.
-//   Добавлен точный диагностический лог «гард слеп» с путём/input/init.body/cloneTextLen.
-//
-// v25: пересборка ветки при realtime-vf5. При vf5 после действий пользователя
-//   (activeRefresh с rebuild=true) turnsMap сбрасывается перед обработкой vf5-блока,
-//   и ветка собирается заново одной цепочкой — без «солянки» из старых+новых ходов.
-//   Стоп-кран: если vf5-блок не содержит курсора (extractCursor=null) — пересборка
-//   отменяется, поведение остаётся прежним (докидывание поверх).
-//   Досбор хвоста после тихой пагинации (finishQuiet→activeRefresh) идёт c
-//   rebuild=false, сохраняя текущее поведение.
-//
-// v59 (фикс кросс-чат загрязнения): convEpoch/capturedConvId — тег КАЖДОГО запроса,
-//   чей ответ идёт в ingest, фиксируется В МОМЕНТ ОТПРАВКИ (vf5/pag — captureReqTag,
-//   passive fetch/XHR — issuedAtConvId + issuedAtEpoch), а при обработке ответа
-//   сравнивается с ТЕКУЩИМ getConvId()/convEpoch. Не совпало → НЕ ингестировать,
-//   лог '[AI CM][ingest] drop stale-conv reqConv=... curConv=... src=...'.
-//   Раньше vf5/pag ингестили без тега вообще (утечка src=vf5: ходы старого чата
-//   ложились в базу нового после SPA-перехода), passive-гард сравнивал только convId.
-//   Epoch инкрементируется в resetForNewConversation (сброс базы на SPA-смене
-//   выполняется синхронно в pushState/replaceState-обёртках — ДО прилёта старых
-//   ответов). Не ломает: дедуп turnsMap по messageId, reachedStart-гейты,
-//   скролл-подтверждение, пороги/бейджи/trim.
-//
-// v60 (disjoint-reset, смена сеанса/аккаунта): stale-conv v59 сравнивает только convId,
-//   который при смене аккаунта Google на том же сайте НЕ меняется — merge-by-id
-//   (vf5, passive-снапшоты, rebuild vf5 с курсором) подмешивал ходы чужого сеанса.
-//   Контентный критерий: в путях vf5/passive (НЕ pag — страницы пагинации легитимно
-//   не пересекаются с базой) перед merge, если turnsMap непуст и входящий снапшот
-//   имеет НОЛЬ пересечений id с turnsMap — считать сменой сеанса: полный сброс базы
-//   + convEpoch++, лог '[AI CM][session] disjoint-reset convId=... src=...', затем
-//   ingest как новую базу. Пересечение ненулевое — прежний merge-by-id без изменений.
 
-// v24: подавление ложной кнопки «Ошибки» на плитке расширения (chrome://extensions).
-//   Причина: обёртка window.fetch подменяет оригинал, поэтому ЛЮБОЙ fetch страницы создаёт
-//   промис внутри нашей обёртки. Когда чужой запрос страницы отклоняется без обработчика
-//   (Failed to fetch при навигации/переключении/обрыве стрима), браузер видит unhandled
-//   rejection и, поскольку промис создан в обёртке, приписывает ошибку расширению.
-//   Решение: (1) тихий .catch на промисе originalFetch — снимает unhandled-сигнал для
-//   чужих прерванных запросов, не меняя поведения страницы; (2) устранение висячего
-//   Promise.reject(err) в onRejected нашей цепочки .then (замена на пустую функцию),
-//   который создавал вторичный висячий reject-промис со стеком обёртки.
 
 (function () {
   if (window.__aiCmGeminiInterceptInstalled) return;
   window.__aiCmGeminiInterceptInstalled = true;
 
-  var originalFetch = window.fetch;
-  var OriginalXHR = window.XMLHttpRequest;
-  var originalXHROpen = OriginalXHR ? OriginalXHR.prototype.open : null;
-  var originalXHRSend = OriginalXHR ? OriginalXHR.prototype.send : null;
-  var originalSetHeader = OriginalXHR ? OriginalXHR.prototype.setRequestHeader : null;
+  var aiCmGeminiState = (typeof window !== 'undefined' && window.AiCmGeminiState) || null;
+  if (!aiCmGeminiState) {
+    debugLog('log', '[gemini-intercept] core/gemini-state.js не подключён — перехватчик Gemini не установлен');
+    return;
+  }
+  with (aiCmGeminiState) {
 
-  // ===== v2.0 (этап 2/3): кластер скрытого скролла вынесен в core/gemini-hidden-scroll.js =====
-  // Модуль подключён в core/background.js ПЕРЕД этим файлом и отдаёт свой API на window.
-  // Состояние ядра передаём геттерами/сеттерами (см. ниже) — модуль и ядро работают с
-  // одними и теми же переменными, а не с копиями. Алиасы сохраняют прежние имена,
-  // поэтому все вызовы внутри ядра (loadFullHistoryInvisibly, finishQuiet, ingest) не тронуты.
   var aiCmHiddenScroll = (typeof window !== 'undefined' && window.AiCmGeminiHiddenScroll) || null;
   var findScrollContainer = null;
   var scheduleAutoScroll = null;
+  // ===== v2.0 (Phase 3 step 1): кластер диагностики вынесен в core/gemini-diag.js =====
+  // Модуль подключён в core/background.js ПЕРЕД этим файлом и отдаёт свой API на window.
+  // Уехали ТОЛЬКО диагностические функции (DIAG_TOKENS-сканер и логи холодного старта):
+  // отпечатки ходов (aiCmDiagHash6/aiCmDiagTurnEdge/aiCmOrderedTurns) остались здесь — они
+  // питают H9-гейт полноты (serverFirstHash/dbFirstHash), а не только логи. Инжектируем три
+  // функции ядра и ЧТЕНИЕ convEpoch; записей в состояние ядра у модуля нет. Алиасы сохраняют
+  // прежние имена, поэтому вызовы внутри ядра (fetch/XHR-хуки, ingest, tape-путь) не тронуты.
+  var aiCmGeminiDiag = (typeof window !== 'undefined' && window.AiCmGeminiDiag) || null;
+  var diagCanScan = null;
+  var diagIsStream = null;
+  var diagScanResponse = null;
+  var aiCmEnsureColdWindow = null;
+  var aiCmColdStartIngestLog = null;
+  // ===== v2.0 (Phase 3 step 5): кластер RPC вынесен в core/gemini-rpc.js =====
+  // Модуль подключён в core/background.js ПЕРЕД этим файлом и отдаёт свой API на window.
+  // Уехали ДВЕ группы, объединённые темой RPC: (A) опознание ingest/stream-запросов
+  // batchexecute (isHistoryRpc/isIngestRpc/streamRpcidOf/provisionalStreamIngest…) и
+  // (B) метаданные НАШИХ RPC-запросов к истории (captureHeadersFromInit/convIdFromBody/
+  // rememberSiteMeta/buildActiveBody*/buildActiveUrl). Оркестрация пагинации
+  // (paginateLoop, runCompletenessProbe, watchdog, activeRefresh) осталась здесь — она лишь
+  // пользуется buildActive* через алиасы. Инжектируем две функции ядра и ЖИВОЕ состояние
+  // activeSeq/lastAtEncoded/lastBaseUrl/lastHeaders/lastReqId (геттеры+сеттеры): эти пять
+  // переменных читает и восстанавливает не только кластер, поэтому копией их отдавать нельзя.
+  var aiCmGeminiRpc = (typeof window !== 'undefined' && window.AiCmGeminiRpc) || null;
+  var isBatchexecuteRpc = null;
+  var isHistoryRpc = null;
+  var isIngestRpc = null;
+  var streamRpcidOf = null;
+  var isStreamIngestRpc = null;
+  var provisionalStreamIngest = null;
+  var captureHeadersFromInit = null;
+  var convIdFromBody = null;
+  var shadowCursorFromRest = null;
+  var rememberSiteMeta = null;
+  var ensureActiveMeta = null;
+  var captureModelSlugFromBody = null;
+  var buildActiveBodyWith = null;
+  var buildActiveBody = null;
+  var buildActiveUrl = null;
+  // v2.0.20: слаг модели из тела сети → content.js. Этот файл исполняется в MAIN world
+  // (core/background.js: world:'MAIN'), а detectedModelSlug — переменная ИЗОЛИРОВАННОГО мира
+  // (core/state.js:87, пишется core/content.js:686 и core/widget.js:192): напрямую из MAIN world
+  // она недоступна, поэтому мост — событие на window, ровно как ai-cm-full-history.
+  // Чистое извлечение — core/gemini-rpc.js:captureModelSlugFromBody (без зависимостей).
+  if (aiCmGeminiRpc) {
+    captureModelSlugFromBody = function (str) {
+      var slug = aiCmGeminiRpc.captureModelSlugFromBody(str);
+      if (slug) {
+        try { window.dispatchEvent(new CustomEvent('ai-cm-model-slug', { detail: { slug: slug } })); } catch (e) { /* ignore */ }
+      }
+      return slug;
+    };
+  }
+  var aiCmGeminiParse = (typeof window !== 'undefined' && window.AiCmGeminiParse) || null;
+  var parseByBytes = null;
+  var parseByLines = null;
+  var parseBatchExecute = null;
+
+  // ===== v2.0 (Phase 3 step 9): SSE-кластер (перехват сети) вынесен в core/gemini-sse.js =====
+  // Модуль подключён в core/background.js ПЕРЕД этим файлом и отдаёт свой API на window.
+  // Уехала ТОЛЬКО установка врапперов: подмена window.fetch (batchexecute: метаданные запроса,
+  // гард stale-conv на ответе, stream-ingest, DIAG_TOKENS-скан, тихий catch) и подмена
+  // OriginalXHR.prototype.open/setRequestHeader/send. Ингест, оркестрация пагинации,
+  // диагностика и опознание RPC остались в ядре и своих модулях: функции приходят в модуль
+  // значениями, а ЖИВОЕ состояние — геттерами/сеттерами (currentConvId/convEpoch/
+  // autoScrollBlocked/autoScrollUnblockTimer/diagScannedCount), потому что его читает и пишет
+  // не только кластер (pushState-сброс, лоадер, ingest) — копия значения разошлась бы с
+  // оригиналом. Алиас installNetworkHooks сохраняет прежнее МЕСТО установки врапперов.
+  var aiCmGeminiSse = (typeof window !== 'undefined' && window.AiCmGeminiSse) || null;
+  var installNetworkHooks = null;
+
+  var aiCmGeminiPagination = (typeof window !== 'undefined' && window.AiCmGeminiPagination) || null;
+  var classifyOpaque = null;
+  var edges8 = null;
+  var walkOpaque = null;
+  var findCursors = null;
+  var extractCursor = null;
+  var extractCursorWide = null;
+  var refreshMinOrderTracking = null;
+  var paginateLoop = null;
+  var runCompletenessProbe = null;
+
+  // ===== v2.0 (Phase 3 step 11): кластер лоадера подключён из core/gemini-loader-scroll.js =====
+  // Модуль идёт в js[] core/background.js ПОСЛЕ core/pagination/pagination.js и ПЕРЕД этим
+  // файлом. Блок стоит ЗДЕСЬ, а не рядом с алиасами скрытого скролла (строка ~120): часть
+  // зависимостей — это не объявления, а значения, которые заполняют чужие __bind-блоки.
+  // findScrollContainer (var, строка 123), extractCursorWide (403), paginateLoop (405) и
+  // runCompletenessProbe (407) объявлены как `var ... = null;` и получают значение в блоках
+  // скрытого скролла и пагинации — выше строки 520 четыре зависимости уехали бы в модуль как
+  // null. Функции (kind=fn) передаются значениями: их объявления хойстятся и к моменту
+  // __bind уже существуют. Состояние передаётся ЖИВЫМИ геттерами/сеттерами: прогон лоадера
+  // читается и пишется и здесь (stable-stop оракул, сброс бюджета коллапс-ретраев при смене
+  // чата, активный vf5-путь), и копия разошлась бы с оригиналом там, где ошибается полнота.
+  // Состояние прогона (loaderState, lastLoaderDoneReason, collapseRetries,
+  // loaderRetryUsedMap) вынесено в core/gemini-state.js (см. баннер ниже по файлу).
+  // Автозапуск отдаётся пагинации ФОРВАРДЕРОМ: её __bind выполняется раньше (строка 411),
+  // поэтому прямое `maybeStartLoader: maybeStartLoader` зафиксировало бы null.
+  var aiCmGeminiLoaderScroll = (typeof window !== 'undefined' && window.AiCmGeminiLoaderScroll) || null;
+  var maybeStartLoader = null;
+  function aiCmMaybeStartLoaderFwd() { return maybeStartLoader ? maybeStartLoader() : undefined; }
+
+  // ===== v2.0 (Phase 3 step 12): ingest-кластер подключён из core/gemini-ingest.js =====
+  // Объявления кластера удалены из ядра; их место занял объект связи ниже.
+  // Блок стоит ПОСЛЕ ветки else лоадера (строка 631), потому что 11 поздних
+  // алиасов дозаполняются блоками ранних модулей — только к этому месту все они живые.
+  // Состояние передаётся ЖИВЫМИ геттерами/сеттерами: кластер пишет в эти переменные,
+  // и при передаче копией (обычным свойством) ядро читало бы устаревшее значение.
+  // Phase 3 (payload, шаг 1): структурные предикаты и хелперы payload вынесены в
+  // core/gemini-payload.js. Модуль ЧИСТЫЙ (без состояния и без __bind), поэтому связка
+  // ingest-модуля — просто ссылки на функции, а не контракт с геттерами.
+  var aiCmGeminiPayload = (typeof window !== 'undefined' && window.AiCmGeminiPayload) || null;
+  // Мягкая деградация: у профиля мог остаться прежний registration (MV3 не перечитывает
+  // js[] под тем же id) — тогда модуля нет. Заглушки повторяют форму контракта, чтобы
+  // __bind ingest не упал на чтении свойства null, а снимок деградировал заметно.
+  if (!aiCmGeminiPayload) {
+    debugLog('log', '[gemini-intercept] core/gemini-payload.js не подключён — ' +
+      'структурные предикаты и сборщики payload недоступны (проверьте регистрацию content script)');
+  }
+  var aiCmPayload = aiCmGeminiPayload || {
+    buildJsonSkeleton: function () { return null; },
+    structureMap: function () { },
+    collectAttachments: function () { },
+    collectContent: function () { }
+  };
+  var aiCmGeminiIngest = (typeof window !== 'undefined' && window.AiCmGeminiIngest) || null;
+  var aiCmGeminiFiles = (typeof window !== 'undefined' && window.AiCmGeminiFiles) || null;
+  var ingest = null;
+  var handleOuter = null;
+  var emitBaseSnapshot = null;
+  var mergeRestoredTurns = null;
+  // Форвардеры: ядро зовёт их, а они проксируют в модуль ПОСЛЕ привязки.
+  function aiCmIngestFwd(raw, opts) { return ingest ? ingest(raw, opts) : undefined; }
+  function aiCmHandleOuterFwd(outer, out_, src) { return handleOuter ? handleOuter(outer, out_, src) : undefined; }
+  function aiCmEmitBaseSnapshotFwd() { return emitBaseSnapshot ? emitBaseSnapshot() : undefined; }
+  // v2.0 (Gemini files): модуль скачивания вложений. Биндим ПОСЛЕ ingest-кластера:
+  // emitSnapshot — форвардер окончательного снимка (модуль зовёт его после текста
+  // файла), originalFetch — нативный fetch MAIN-мира, getConvId — граница чата.
+  // v33: флаг «Подробные логи» транслируется из content.js (ISOLATED) через CustomEvent
+  // (в MAIN-мире chrome.storage недоступен — как в остальных перехватчиках)
+  try { window.addEventListener('ai-cm-debug-logs', function (ev) { __aiCmSetDebugLogs(!!(ev && ev.detail)); }); } catch (e) { /* ignore */ }
+
+  // ===== v2.0 (Phase 3 step 5): тихая пагинация и головной курсор — в core/gemini-state.js =====
+  // ===== v2.0 (Phase 3 step 5): retain-last-good, счётчик базы и floor-confirmed — в core/gemini-state.js =====
+  // ===== v2.0 (Phase 3 step 13.3): ОРАКУЛ ПОЛНОТЫ (ВЫНЕСЕН В core/gemini-oracle.js) =====
+  // Здесь были источник полноты floor-confirmed (stableFloorConfirm), v74-трекер
+  // изменения счётчика базы (noteBaseCountChange) с debounce-триггером 5500мс. Оба тела
+  // живут в модуле, подключение — блоком __bind НИЖЕ (после блока архива и до
+  // installNetworkHooks — как у предыдущих шагов).
+  // Состояние (floorConfirmDebounceTimer) живёт в core/gemini-state.js и уезжает в модуль
+  // живой парой геттер/сеттер: таймер, поставленный модулем, виден ядру той же переменной.
+  // Логика сюда НЕ возвращается: правки оракула — в core/gemini-oracle.js.
+  var aiCmGeminiOracle = (typeof window !== 'undefined' && window.AiCmGeminiOracle) || null;
+
+  // Форвардеры — ИМЕННО function declaration: объявления хойстятся, поэтому вызов
+  // notifyLoaderState из checkConvChange (ниже по файлу) и передачи значений в чужие
+  // __bind-блоки выше этой строки (diag, rpc/parse, лоадер, пагинация, архив) не тронуты —
+  // к моменту любого из них имя уже существует. Без модуля деградация безмолвная:
+  // undefined вместо вердикта, ни один вызов не бросает.
+  function noteBaseCountChange() { return aiCmGeminiOracle ? aiCmGeminiOracle.noteBaseCountChange() : undefined; }
+  function notifyLoaderState(convId, running) { return aiCmGeminiOracle ? aiCmGeminiOracle.notifyLoaderState(convId, running) : undefined; }
+  function aiCmDiagHash6(id, text) { return aiCmGeminiOracle ? aiCmGeminiOracle.aiCmDiagHash6(id, text) : undefined; }
+  function aiCmDiagTurnEdge(turns, which) { return aiCmGeminiOracle ? aiCmGeminiOracle.aiCmDiagTurnEdge(turns, which) : undefined; }
+  function aiCmOrderedTurns() { return aiCmGeminiOracle ? aiCmGeminiOracle.aiCmOrderedTurns() : undefined; }
+
+  // ===== v2.0 (Phase 3 step 13.3): ОРАКУЛ ПОЛНОТЫ (ВЫНЕСЕН В core/gemini-oracle.js) =====
+  // Здесь была notifyLoaderState (v42/v53/v78) с вложенным stableCheck74: состояние
+  // лоадера наружу по convId (событие ai-cm-loader-state), loader-stable-stop, ветка
+  // O-48 parse-fail, clean-end-подтверждение и самоунижение устаревшего пола. Тело живёт
+  // в core/gemini-oracle.js, вызов из checkConvChange идёт через форвардер выше.
+  // Логика сюда НЕ возвращается: правки оракула — в модуле.
+
+  try {
+    if (typeof window !== 'undefined' && window.GeminiBatchexecuteParser && window.GeminiBatchexecuteParser.PARSER_VERSION) {
+      parserVersion = window.GeminiBatchexecuteParser.PARSER_VERSION;
+    }
+  } catch (e) { /* ignore */ }
+  function loadFloor(convId) {
+    if (typeof window === 'undefined' || !window.GeminiInterceptLogic) return null;
+    return window.GeminiInterceptLogic.loadFloor(convId, parserVersion, localStorage);
+  }
+  function saveFloor(convId, count, effectiveLen) {
+    if (typeof window === 'undefined' || !window.GeminiInterceptLogic) return;
+    window.GeminiInterceptLogic.saveFloor(convId, parserVersion, count, effectiveLen, localStorage);
+  }
+  // v1.16.5 (T1-fix#5): ЕДИНСТВЕННАЯ точка ПОНИЖЕНИЯ пола — отдельная от saveFloor (HWM
+  // «пол двигается только вверх» не тронут). Вызывается только по доказательству чистого
+  // конца истории: вердикт selfHealFloorVerdict (оракул полноты) либо уже доказанная
+  // clean-end ветка collapse-гарда лоадера. Возвращает запись пола или null.
+  function selfHealFloor(convId, count, effectiveLen, source) {
+    if (typeof window === 'undefined' || !window.GeminiInterceptLogic) return null;
+    if (typeof window.GeminiInterceptLogic.writeSelfHealedFloor !== 'function') return null;
+    return window.GeminiInterceptLogic.writeSelfHealedFloor(
+      convId, parserVersion, count, effectiveLen, source, localStorage);
+  }
+
+  // ================= v17: отслеживание смены чата в SPA =================
+  function getConvId() {
+    try {
+      var m = location.pathname.match(/\/app\/(?!prompts(?:\/|$)|new(?:\/|$)|apikey(?:\/|$))([A-Za-z0-9_-]+)/);
+      return m ? m[1] : '';
+    } catch (e) { return ''; }
+  }
+  currentConvId = getConvId(); // v17: состояние — в core/gemini-state.js (Phase 3, шаг 5)
+
+  function captureReqTag() { return { conv: getConvId(), epoch: convEpoch }; }
+  // v59: гард при обработке ответа — тег запроса vs ТЕКУЩИЙ convId/epoch.
+  // Не совпало → НЕ ингестировать (ответ уходил для другого чата/эпохи).
+  function isStaleReqTag(tag, src) {
+    if (!tag) return false;
+    var cur = getConvId();
+    if ((tag.conv && tag.conv !== cur) || tag.epoch !== convEpoch) {
+      debugLog('log', '[AI CM][ingest] drop stale-conv reqConv=' + (tag.conv || '(none)') + ' curConv=' + (cur || '(none)') + ' src=' + src);
+      // v61diag: merge-decision для дропа устаревшего ответа (решение не меняется)
+      debugLog('log', '[AI CM][merge-decision] action=drop incomingSrc=' + src + ' incomingConvId=' + (tag.conv || '(none)') +
+        ' existingMsgs=' + baseSize() + ' incomingMsgs=0 overlapCount=0 disjointFlag=false reason=stale-conv');
+      return true;
+    }
+    return false;
+  }
+
+  function resetForNewConversation() {
+    convEpoch++; // v59: старые ответы (тег с прошлой эпохой) больше не ингестируются
+    tapeWasUsedInThisColdStart = false; // v62: новая эпоха — кэш прошлой ленты больше не считается
+    vf5OverlapSinceLoaderStart = false; // v62: новая эпоха — vf5-overlap прошлой ленты не считается
+    isLowConfidenceBase = false; // v63: новая эпоха — low-confidence прошлой ленты не считается
+    // Phase 3 (D3-regression): сброс МУТАЦИЕЙ, а не пересозданием объектов. turnsMap/attachSeen/
+    // attachBreak экспортирует core/gemini-state.js через window.AiCmGeminiState ПО ССЫЛКЕ —
+    // присваивание свежего литерала подменяло бы ссылку только в объекте-состоянии, а держатели
+    // старого объекта (модули через bind, снапшоты диагностики) продолжали бы писать в него:
+    // новая карта оставалась пустой и бейдж не рос. delete по ключам сохраняет идентичность.
+    Object.keys(turnsMap).forEach(function (k) { delete turnsMap[k]; });
+    Object.keys(attachSeen).forEach(function (k) { delete attachSeen[k]; });
+    attachTokens = 0;
+    attachBreak.imgTokens = 0;
+    attachBreak.docTokens = 0;
+    attachBreak.imgCount = 0;
+    attachBreak.docCount = 0;
+    // Вложения принадлежат ОДНОМУ разговору: очередь и тексты не переезжают
+    // в следующий чат (epoch модуля отбрасывает ответы, пришедшие после сброса).
+    try {
+      if (aiCmGeminiFiles && typeof aiCmGeminiFiles.gfReset === 'function') aiCmGeminiFiles.gfReset(getConvId());
+    } catch (eResetGF) { /* ignore */ }
+    orderCounter = 0;
+    prependCursor = -1;
+    loggedOk = false;
+    loggedErr = false;
+    loggedStructure = false;
+    loggedRontgen = false;
+    loggedAttach = false;
+    loggedMultiCursor = false;
+    lastPaginateOpaqueCandidates = null;
+    lastFailedSkeleton = null;
+    idmapCalls = 0;
+    pendingCursor = null;
+    olderHistorySeen = false; // v46
+    quietActive = false;
+    historyFullByQuiet = false;
+    reachedStart = false;
+    reachedStartByScroll = false; // v61diag
+    serverFirstHash = ''; // v69
+    lastHeadToken = null; // v69
+    lastGoodWideCur = null; // H9b: retained last-good не переносится на другой чат
+    lastGoodProbeMeta = null; // H9b
+    lastOlderNonPagAddAt = 0; // v73
+    minOrderSeen = Infinity; // v73
+    lastBaseCount = -1; // v74
+    lastBaseCountChangeAt = 0; // v74
+    Object.keys(oracleIncompleteSeen).forEach(function (k) { delete oracleIncompleteSeen[k]; }); // v1.6 (D15): сброс при смене чата (мутация: объект экспортирован по ссылке)
+    Object.keys(oracleRerunUsedMap).forEach(function (k) { delete oracleRerunUsedMap[k]; });   // v1.6 (D15)
+    // v1.6 (D19): покинутый чат снимается с «уже восстановлено» — при SPA-возврате
+    // лента обязана ре-мержиться (база=тейп∪сеть, голова истинная, пол не ниже сети).
+    // Внутри одного непрерывного визита гард остаётся (skip reason=already-restored).
+    cacheRestoredMap.clear(); // Set (v77) — как has/add в tape-restore listener, без try/catch
+    // T1 (v1.16): первый ярус — смена чата: снимаем признак «архив влит» (при SPA-возврате
+    // архив обязан ре-мержиться в новую базу), сами данные архива по convId не теряем —
+    // они приходят от content.js и ключуются convId.
+    archiveMergedMap.clear();
+    // T1 (v1.16): база этого чата очищена (turnsMap опустошён) → признак «архив применён»
+    // снимается, иначе при SPA-возврате архив не сможет повторно взвести
+    // archive-complete (вердикт переоценится в emitBaseSnapshot после ре-мержа).
+    try {
+      var __cidArcReset = getConvId();
+      if (__cidArcReset && archiveTierByConv[__cidArcReset]) {
+        archiveTierByConv[__cidArcReset].completeApplied = false;
+        archiveTierByConv[__cidArcReset].verdictLogged = '';
+      }
+    } catch (eArcReset) { swallowSoft(eArcReset, 'gemini:resetForNewConversation-archive-latch'); }
+    lastLoaderDoneReason = ''; // v78: done-reason прошлого чата не должен открывать stable-stop оракул
+    collapseRetries = 0; // v1.14.2 (COLLAPSE-GUARD): смена convId — новый бюджет коллапс-ретраев
+    lastPagStepBroken = false; // H9: смена convId — сброс флага «последний шаг тихой пагинации сломан»
+    lastHnvPageError = false;  // v1.15: смена чата — сброс маркера ошибки-страницы
+    pagErrorRetries = 0;       // v1.15: смена чата — новый бюджет ретраев окна
+    quietEndedClean = false;   // v1.15: смена чата — новый цикл «чистого конца» не переносится
+    lastCleanEndBaseCount = -1; // v1.15
+    quietErrStreak = 0; // v1.16 (1177-PACE): смена чата — серия ошибок-страниц не переносится
+    nativeEscalationFor = null; // v1.16 (1177-BYPASS): смена чата — маркер эскалации снимается
+    quietPaginated = false;
+    quietDecisionMade = false;
+    // v68: сброс счётчиков прогона пагинации при смене чата (conv-changed → перезапуск лоадера).
+    // Phase 3 (D3-regression): счётчики копируются в СУЩЕСТВУЮЩИЙ paginationRun — объект
+    // экспортирован из core/gemini-state.js по ссылке, пересоздание рвало бы связку.
+    if (typeof window !== 'undefined' && window.GeminiInterceptLogic && window.GeminiInterceptLogic.resetPaginationCounters) {
+      var __prReset = window.GeminiInterceptLogic.resetPaginationCounters(paginationRun) || { pageCount: 0, startTs: 0 };
+      paginationRun.pageCount = __prReset.pageCount || 0;
+      paginationRun.startTs = __prReset.startTs || 0;
+    } else {
+      paginationRun.pageCount = 0;
+      paginationRun.startTs = 0;
+    }
+    quietIncompleteNoStart = false;  // v1.13.1
+    lastCycleEndedHidden = false;    // v1.13.1
+    autoScrollStarted = false;
+    conversationOpenedAt = Date.now();
+    lastActiveAt = Date.now();
+    lastVf5ActivityAt = Date.now(); // v40: смена чата — активность
+    loggedActiveStatus = false;
+    // v20: блокируем автоскролл до первого валидного снимка нового чата
+    autoScrollBlocked = true;
+    if (autoScrollUnblockTimer) { clearTimeout(autoScrollUnblockTimer); autoScrollUnblockTimer = null; }
+    autoScrollUnblockTimer = setTimeout(function () {
+      if (autoScrollBlocked) {
+        autoScrollBlocked = false;
+        debugLog('log', '[gemini-intercept] таймаут автоскролл-блокировки → разблокирован (кешевый роутинг без сети?)');
+      }
+    }, 5000);
+    debugLog('log', '[gemini-intercept] смена чата → состояние перехватчика сброшено (convId=' + (currentConvId || '(не чат)') + ')');
+    try { window.dispatchEvent(new CustomEvent('ai-cm-conversation-changed')); } catch (e) { /* ignore */ }
+  }
+
+  // ===== v2.0 (Phase 3, шаг 3): SPA-ЖИЗНЕННЫЙ ЦИКЛ ЧАТА (ВЫНЕСЕН В core/gemini-spa-lifecycle.js) =====
+  // Здесь были checkConvChange (сравнение свежего convId с текущим: сброс состояния,
+  // инвалидация done-флага покинутого чата, автозапуск лоадера нового чата и 3-секундный
+  // фолбэк бейджа) и перехваты, которые взводят детектор: history.pushState /
+  // history.replaceState, window 'popstate' и document 'scroll' (scrollRecentUntil).
+  // Тела живут ВНУТРИ `with (D)` BIND-зоны модуля и обращаются к состоянию ядра по
+  // контракту __bind (как оракул/ingest/пагинация); связка стоит ровно на месте прежнего
+  // кода, поэтому момент установки патчей history не изменился.
+  // resetForNewConversation, getConvId, captureReqTag/isStaleReqTag и состояние
+  // (currentConvId, convEpoch, loaderDoneMap, loaderRunningFor, scrollRecentUntil)
+  // ОСТАЛИСЬ в ядре: их читают/пишут ingest, сетевые хуки, лоадер, пагинация и оракул.
+  // Контракт: 7 fn значением + 3 rw-пары (currentConvId, loaderRunningFor, scrollRecentUntil)
+  // + 1 ro-геттер (loaderDoneMap: тело только удаляет ключ). loaderBadgeTimer уехал вместе
+  // с телом — объявления в ядре больше нет, теневой копии нет.
+  var aiCmGeminiSpaLifecycle = (typeof window !== 'undefined' && window.AiCmGeminiSpaLifecycle) || null;
+
+  function baseSize() { return Object.keys(turnsMap).length; }
+  function sleep(ms) { return new Promise(function (r) { setTimeout(r, ms); }); }
+
+  // ===== v2.0 (Phase 3 step 13.3): ОРАКУЛ ПОЛНОТЫ (ВЫНЕСЕН В core/gemini-oracle.js) =====
+  // Здесь были отпечатки краёв базы (aiCmDiagHash6 / aiCmDiagTurnEdge / aiCmOrderedTurns)
+  // и регистрация window.__aiCmGeminiTurnsSnapshot. Отпечатки питают H9-гейт полноты
+  // (serverFirstHash / dbFirstHash), поэтому живут в модуле, а не в диагностике; снимок
+  // забирает объединённую базу через aiCmBaseExportInfo. Логика сюда НЕ возвращается.
+
+  var aiCmGeminiOverlay = (typeof window !== 'undefined' && window.AiCmGeminiOverlay) || null;
+
+  // Форвардеры — ИМЕННО function declaration: объявления хойстятся, поэтому все прежние
+  // вызовы aiCmSetScrollOverlay/forceRestoreVisibility в ядре и в чужих __bind-блоках
+  // (пагинация, лоадер, скрытый скролл) не тронуты — к моменту любого из них имя уже
+  // существует. Без модуля оба возвращают undefined и ни один вызов не бросает.
+  function aiCmSetScrollOverlay(on, reason, expectSeq) {
+    return aiCmGeminiOverlay ? aiCmGeminiOverlay.aiCmSetScrollOverlay(on, reason, expectSeq) : undefined;
+  }
+  function forceRestoreVisibility(reason) {
+    return aiCmGeminiOverlay ? aiCmGeminiOverlay.forceRestoreVisibility(reason) : undefined;
+  }
+
+  var aiCmGeminiActiveRefresh = (typeof window !== 'undefined' && window.AiCmGeminiActiveRefresh) || null;
+
+  // Форвардеры — ИМЕННО function declaration: объявления хойстятся, поэтому чужие
+  // __bind-блоки (пагинация, ingest, SPA-фолбэк, архив) и вызовы из ядра не тронуты.
+  function activeRefresh(reason, rebuild) {
+    return aiCmGeminiActiveRefresh ? aiCmGeminiActiveRefresh.activeRefresh(reason, rebuild) : undefined;
+  }
+  function sanitizeMessagesForEmit(messages) {
+    return aiCmGeminiActiveRefresh ? aiCmGeminiActiveRefresh.sanitizeMessagesForEmit(messages) : messages;
+  }
+
+  // v40: обёртка над чистой логикой shouldPollVf5 (utils/gemini-intercept-logic.js).
+  // Не планировать следующий vf5, когда история полная (baseComplete) и тихая пагинация
+  // дошла до начала (reachedStart), а активности не было последние 60с.
+  // ===== v2.0 (Phase 3 step 12): shouldPollVf5 перенесено в core/gemini-ingest.js =====
+
+  // ================= единый эмит снимка базы =================
+  // ===== v2.0 (Phase 3 step 13.2): АРХИВ (ВЫНЕСЕН В core/gemini-archive.js) =====
+  // Тела кластера — восемь функций первого яруса полноты (архив, оракул
+  // archive-complete, пол архива, сводка объединённой базы) и три слушателя
+  // (ai-cm-restored-history, ai-cm-archive-restore, ai-cm-cache-refresh) — живут в
+  // модуле, подключение ниже. Логика сюда НЕ возвращается: правки архива делаются
+  // в core/gemini-archive.js.
+  // Состояние (turnsMap/archiveTierByConv/archiveMergedMap/cacheRestoredMap/
+  // loaderDoneMap/loaderRunningFor/parserVersion/quietActive и три вердикта полноты)
+  // вынесено в core/gemini-state.js: его читают и пишут ingest, лоадер, пагинация и
+  // сброс при смене чата, поэтому модуль получает нужные ему имена ЖИВЫМИ
+  // геттерами/сеттерами, а не копиями. sanitizeMessagesForEmit тоже остаётся: ingest.
+  // Блок стоит НИЖЕ строки 782 намеренно: emitBaseSnapshot, mergeRestoredTurns и
+  // refreshMinOrderTracking — ПОЗДНИЕ алиасы (`var ... = null`), их дозаполняют блоки
+  // ingest (770-771) и пагинации (494); выше в модуль уехали бы null.
+  var aiCmGeminiArchive = (typeof window !== 'undefined' && window.AiCmGeminiArchive) || null;
+
+  // Форвардеры — ИМЕННО function declaration: объявления хойстятся, поэтому все
+  // прежние вызовы из ядра (stableFloorConfirm 881-885, notifyLoaderState 1010,
+  // self-heal 1076-1111, снапшот turns 1416) и из чужих __bind-блоков (пагинация 430,
+  // лоадер 544-547) не тронуты — к моменту любого из них имя уже существует.
+  // Без модуля деградация безмолвная: aiCmArchiveFor → null, aiCmArchiveLiveProven →
+  // true (прежние гейты), aiCmLiveTurnCount → baseSize(), остальные → undefined/null.
+  // Ни один вызов не бросает.
+  function aiCmArchiveFor(convId) { return aiCmGeminiArchive ? aiCmGeminiArchive.aiCmArchiveFor(convId) : null; }
+  function aiCmArchiveLiveProven(convId) { return aiCmGeminiArchive ? aiCmGeminiArchive.aiCmArchiveLiveProven(convId) : true; }
+  function aiCmLiveTurnCount(arch) { return aiCmGeminiArchive ? aiCmGeminiArchive.aiCmLiveTurnCount(arch) : baseSize(); }
+  function aiCmArchiveTierApply() { return aiCmGeminiArchive ? aiCmGeminiArchive.aiCmArchiveTierApply() : undefined; }
+  function aiCmBaseExportInfo() { return aiCmGeminiArchive ? aiCmGeminiArchive.aiCmBaseExportInfo() : null; }
+
+  // ===== v2.0 (Phase 3 step 13.3): ОРАКУЛ ПОЛНОТЫ (ВЫНЕСЕН В core/gemini-oracle.js) =====
+  // Тела оракула — stableFloorConfirm/noteBaseCountChange (floor-confirmed + debounce),
+  // notifyLoaderState со вложенным stableCheck74 (loader-stable-stop, O-48 parse-fail,
+  // clean-end, самоунижение пола), отпечатки aiCmDiagHash6/aiCmDiagTurnEdge/aiCmOrderedTurns
+  // и мост ai-cm-turns-snap-request — живут в модуле, подключение ниже.
+  // Состав объекта связи — tools/oracle-bind-contract.js: 10 функций значением, 10 имён
+  // с геттером и сеттером (оракул переприсваивает вердикты полноты и таймер debounce),
+  // 12 только на чтение (в том числе lastHnvPageError и lastBaseTextLen: их typeof-гарды
+  // в stableCheck74 обязаны видеть живое значение, иначе pageError/provenLen деградируют).
+  // Форвардеры и var aiCmGeminiOracle объявлены ВЫШЕ (строка ~866) — до первого вызова
+  // notifyLoaderState из checkConvChange, поэтому здесь остаётся только связка.
+  // Блок стоит НИЖЕ строки 782 намеренно: emitBaseSnapshot — ПОЗДНИЙ алиас
+  // (`var ... = null`), его дозаполняет блок ingest (770-771); выше в модуль уехал бы null.
+
+  // v52: stream-alias — при поступлении снапшота (passive/vf5) стримовские записи с временным
+  // rc_*-id (pageMode='stream') замещаются снапшотными r_*-id того же turnId+role (FIFO по order).
+  // ===== v2.0 (Phase 3 step 12): applyStreamAliases перенесено в core/gemini-ingest.js =====
+
+  // ===========================================================================================
+  // Phase 3, шаг 14: ЕДИНАЯ ТОЧКА СВЯЗКИ (единственный исполняемый bind-блок ядра).
+  // Здесь собраны все 15 связок «ядро → вынесенный модуль», которые раньше были разбросаны
+  // по файлу между объявлениями состояния и читались только сверху вниз. Контракт порядка
+  // задан в ОДНОМ месте — порядком вызовов внутри секции:
+  //   hidden-scroll → diag → rpc → parse → sse → pagination → loader-scroll → ingest →
+  //   files → spa-lifecycle → overlay → active-refresh → archive → oracle → diag-dump.
+  // Порядок не косметический: связки передают не только функции (объявления хойстятся), но и
+  // ПОЗДНИЕ АЛИАСЫ — `var ... = null`, которые заполняются связками выше по секции:
+  //   findScrollContainer, scheduleAutoScroll, isHistoryRpc…buildActiveUrl, parseBatchExecute,
+  //   classifyOpaque…runCompletenessProbe, maybeStartLoader, extractCursorWide, paginateLoop,
+  //   emitBaseSnapshot, refreshMinOrderTracking, aiCmArchiveFor…aiCmBaseExportInfo.
+  // Циклы держат форвардеры-декларации выше по файлу (aiCmIngestFwd, aiCmHandleOuterFwd,
+  // aiCmEmitBaseSnapshotFwd, aiCmMaybeStartLoaderFwd, aiCmArchiveFor…): они проксируют в
+  // модуль уже после связки, поэтому null в модуль не уезжает.
+  // Ветки else НЕ удалены: мягкая деградация — часть контракта (старый registration под
+  // прежним id в MV3 не перечитывает js[] — ядро обязано жить без модуля), а тексты логов
+  // и форма заглушек закреплены тестами tests/adapters/gemini-*-module.test.js.
+  // ===========================================================================================
+
   if (aiCmHiddenScroll) {
     aiCmHiddenScroll.__bind({
       // Функции ядра (декларации хойстятся — значения доступны на момент bind).
@@ -149,27 +493,12 @@
     findScrollContainer = aiCmHiddenScroll.findScrollContainer;
     scheduleAutoScroll = aiCmHiddenScroll.scheduleAutoScroll;
   } else {
-    // Модуль не подключён (например, у уже установленного расширения Chrome не
-    // перечитал содержимое registration с тем же id). Лога не глушим, но и не падаем:
-    // лоадер сам обрабатывает no-scroller, поэтому деградация мягкая.
     debugLog('log', '[gemini-intercept] core/gemini-hidden-scroll.js не подключён — ' +
       'скрытый скролл и автостарт лоадера недоступны (проверьте регистрацию content script)');
     findScrollContainer = function () { return null; };
     scheduleAutoScroll = function () { };
   }
-  // ===== v2.0 (Phase 3 step 1): кластер диагностики вынесен в core/gemini-diag.js =====
-  // Модуль подключён в core/background.js ПЕРЕД этим файлом и отдаёт свой API на window.
-  // Уехали ТОЛЬКО диагностические функции (DIAG_TOKENS-сканер и логи холодного старта):
-  // отпечатки ходов (aiCmDiagHash6/aiCmDiagTurnEdge/aiCmOrderedTurns) остались здесь — они
-  // питают H9-гейт полноты (serverFirstHash/dbFirstHash), а не только логи. Инжектируем три
-  // функции ядра и ЧТЕНИЕ convEpoch; записей в состояние ядра у модуля нет. Алиасы сохраняют
-  // прежние имена, поэтому вызовы внутри ядра (fetch/XHR-хуки, ingest, tape-путь) не тронуты.
-  var aiCmGeminiDiag = (typeof window !== 'undefined' && window.AiCmGeminiDiag) || null;
-  var diagCanScan = null;
-  var diagIsStream = null;
-  var diagScanResponse = null;
-  var aiCmEnsureColdWindow = null;
-  var aiCmColdStartIngestLog = null;
+
   if (aiCmGeminiDiag) {
     aiCmGeminiDiag.__bind({
       // Функции ядра (декларации хойстятся — значения доступны на момент bind).
@@ -186,10 +515,6 @@
     aiCmEnsureColdWindow = aiCmGeminiDiag.aiCmEnsureColdWindow;
     aiCmColdStartIngestLog = aiCmGeminiDiag.aiCmColdStartIngestLog;
   } else {
-    // Модуль не подключён (у уже установленного расширения Chrome остался прежний
-    // registration с тем же id: MV3 не перечитывает js[] под существующим id).
-    // Деградация мягкая: диагностика выключается, функциональные пути не задеты —
-    // отпечатки ходов и счётчики сканирования считаются в ядре.
     debugLog('log', '[gemini-intercept] core/gemini-diag.js не подключён — ' +
       'диагностика токенов и логи холодного старта недоступны (проверьте регистрацию content script)');
     diagCanScan = function () { return false; };
@@ -198,36 +523,7 @@
     aiCmEnsureColdWindow = function () { };
     aiCmColdStartIngestLog = function () { };
   }
-  // ===== v2.0 (Phase 3 step 5): кластер RPC вынесен в core/gemini-rpc.js =====
-  // Модуль подключён в core/background.js ПЕРЕД этим файлом и отдаёт свой API на window.
-  // Уехали ДВЕ группы, объединённые темой RPC: (A) опознание ingest/stream-запросов
-  // batchexecute (isHistoryRpc/isIngestRpc/streamRpcidOf/provisionalStreamIngest…) и
-  // (B) метаданные НАШИХ RPC-запросов к истории (captureHeadersFromInit/convIdFromBody/
-  // rememberSiteMeta/buildActiveBody*/buildActiveUrl). Оркестрация пагинации
-  // (paginateLoop, runCompletenessProbe, watchdog, activeRefresh) осталась здесь — она лишь
-  // пользуется buildActive* через алиасы. Инжектируем две функции ядра и ЖИВОЕ состояние
-  // activeSeq/lastAtEncoded/lastBaseUrl/lastHeaders/lastReqId (геттеры+сеттеры): эти пять
-  // переменных читает и восстанавливает не только кластер, поэтому копией их отдавать нельзя.
-  var aiCmGeminiRpc = (typeof window !== 'undefined' && window.AiCmGeminiRpc) || null;
-  var isHistoryRpc = null;
-  var isConversationFeedRpc = null;
-  var isIngestRpc = null;
-  var extractRpcIdsFromUrl = null;
-  var streamRpcidOf = null;
-  var isStreamIngestRpc = null;
-  var streamGetLogic = null;
-  var provisionalStreamIngest = null;
-  var captureHeadersFromInit = null;
-  var parseAtFromBody = null;
-  var parseReqIdFromUrl = null;
-  var convIdFromBody = null;
-  var diagCursorFromBody = null;
-  var shadowCursorFromRest = null;
-  var rememberSiteMeta = null;
-  var captureModelSlugFromBody = null;
-  var buildActiveBodyWith = null;
-  var buildActiveBody = null;
-  var buildActiveUrl = null;
+
   if (aiCmGeminiRpc) {
     aiCmGeminiRpc.__bind({
       // Функции ядра (декларации хойстятся — значения доступны на момент bind).
@@ -241,90 +537,46 @@
       get lastHeaders() { return lastHeaders; }, set lastHeaders(v) { lastHeaders = v; },
       get lastReqId() { return lastReqId; }, set lastReqId(v) { lastReqId = v; },
     });
+    isBatchexecuteRpc = aiCmGeminiRpc.isBatchexecuteRpc;
     isHistoryRpc = aiCmGeminiRpc.isHistoryRpc;
-    isConversationFeedRpc = aiCmGeminiRpc.isConversationFeedRpc;
     isIngestRpc = aiCmGeminiRpc.isIngestRpc;
-    extractRpcIdsFromUrl = aiCmGeminiRpc.extractRpcIdsFromUrl;
     streamRpcidOf = aiCmGeminiRpc.streamRpcidOf;
     isStreamIngestRpc = aiCmGeminiRpc.isStreamIngestRpc;
-    streamGetLogic = aiCmGeminiRpc.streamGetLogic;
     provisionalStreamIngest = aiCmGeminiRpc.provisionalStreamIngest;
     captureHeadersFromInit = aiCmGeminiRpc.captureHeadersFromInit;
-    parseAtFromBody = aiCmGeminiRpc.parseAtFromBody;
-    parseReqIdFromUrl = aiCmGeminiRpc.parseReqIdFromUrl;
     convIdFromBody = aiCmGeminiRpc.convIdFromBody;
-    diagCursorFromBody = aiCmGeminiRpc.diagCursorFromBody;
     shadowCursorFromRest = aiCmGeminiRpc.shadowCursorFromRest;
     rememberSiteMeta = aiCmGeminiRpc.rememberSiteMeta;
+    ensureActiveMeta = aiCmGeminiRpc.ensureActiveMeta;
     buildActiveBodyWith = aiCmGeminiRpc.buildActiveBodyWith;
     buildActiveBody = aiCmGeminiRpc.buildActiveBody;
     buildActiveUrl = aiCmGeminiRpc.buildActiveUrl;
   } else {
-    // Модуль не подключён (у уже установленного расширения Chrome остался прежний
-    // registration с прежним id: MV3 не перечитывает js[] под существующим id).
-    // Деградация мягкая: опознание RPC и метаданные запроса выключаются, но ядро
-    // остаётся рабочим — ingest-путь и лоадер живут без этого кластера, а пагинация
-    // и так защищена гейтом no-meta (lastAtEncoded/lastBaseUrl/lastHeaders пусты).
     debugLog('log', '[gemini-intercept] core/gemini-rpc.js не подключён — ' +
       'опознание RPC и метаданные запроса недоступны (проверьте регистрацию content script)');
+    isBatchexecuteRpc = function () { return false; };
     isHistoryRpc = function () { return false; };
-    isConversationFeedRpc = function () { return false; };
     isIngestRpc = function () { return false; };
-    extractRpcIdsFromUrl = function () { return ''; };
     streamRpcidOf = function () { return ''; };
     isStreamIngestRpc = function () { return false; };
-    streamGetLogic = function () { return null; };
     provisionalStreamIngest = function () { return 0; };
     captureHeadersFromInit = function () { return {}; };
-    parseAtFromBody = function () { return ''; };
-    parseReqIdFromUrl = function () { return 0; };
     convIdFromBody = function () { return ''; };
-    diagCursorFromBody = function () { };
     shadowCursorFromRest = function () { return null; };
     rememberSiteMeta = function () { };
+    ensureActiveMeta = function () { return false; };
     captureModelSlugFromBody = function () { return ''; };
     buildActiveBodyWith = function () { return ''; };
     buildActiveBody = function () { return ''; };
     buildActiveUrl = function () { return ''; };
   }
-  // v2.0.20: слаг модели из тела сети → content.js. Этот файл исполняется в MAIN world
-  // (core/background.js: world:'MAIN'), а detectedModelSlug — переменная ИЗОЛИРОВАННОГО мира
-  // (core/state.js:87, пишется core/content.js:686 и core/widget.js:192): напрямую из MAIN world
-  // она недоступна, поэтому мост — событие на window, ровно как ai-cm-full-history.
-  // Чистое извлечение — core/gemini-rpc.js:captureModelSlugFromBody (без зависимостей).
-  if (aiCmGeminiRpc) {
-    captureModelSlugFromBody = function (str) {
-      var slug = aiCmGeminiRpc.captureModelSlugFromBody(str);
-      if (slug) {
-        try { window.dispatchEvent(new CustomEvent('ai-cm-model-slug', { detail: { slug: slug } })); } catch (e) { }
-      }
-      return slug;
-    };
-  }
-  // ===== v2.0 (Phase 3 step 6): кластер парсеров кадра вынесен в core/gemini-parse.js =====
-  // Модуль подключён в core/background.js ПЕРЕД этим файлом и отдаёт свой API на window.
-  // Уехала группа «входные байты → ходы»: parseByBytes/parseByLines/parseBatchExecute вместе с
-  // tolerant-salvage обрезанного кадра (isTurnLikeSpan/noteJsonChild/closeTruncatedJson/
-  // unescapeJsonLiteralPrefix/extractTruncatedInner/handleSalvagedOuter/salvagePartialFrame).
-  // Оркестрация хода (handleOuter) ОСТАЛАСЬ здесь и инжектируется модулю: парсеры лишь зовут её,
-  // когда кадр разобран. Живое состояние отдаём геттерами/сеттерами, а не значениями:
-  // lastFrameParseFail читают ingest и диагностика ядра, а четыре флага полноты
-  // (historyFullByQuiet/reachedStart/quietDecisionMade/quietIncompleteNoStart) читает и пишет
-  // оркестрация пагинации в ядре — копии значений разошлись бы с оригиналом.
-  var aiCmGeminiParse = (typeof window !== 'undefined' && window.AiCmGeminiParse) || null;
-  var parseByBytes = null;
-  var parseByLines = null;
-  var parseBatchExecute = null;
-  var handleSalvagedOuter = null;
-  var salvagePartialFrame = null;
+
   if (aiCmGeminiParse) {
     aiCmGeminiParse.__bind({
       // handleOuter — функция ядра (декларация хойстится: значение доступно на момент bind).
       handleOuter: aiCmHandleOuterFwd,
       // lastFrameParseFail — читает ingest (O-48) и диагностика: сеттер обязателен.
       get lastFrameParseFail() { return lastFrameParseFail; }, set lastFrameParseFail(v) { lastFrameParseFail = v; },
-      // Флаги полноты: их читает и пишет оркестрация в ядре, а трогает — только
-      // handleSalvagedOuter, когда откатывает полноту на восстановленном (обрезанном) кадре.
       get historyFullByQuiet() { return historyFullByQuiet; }, set historyFullByQuiet(v) { historyFullByQuiet = v; },
       get reachedStart() { return reachedStart; }, set reachedStart(v) { reachedStart = v; },
       get quietDecisionMade() { return quietDecisionMade; }, set quietDecisionMade(v) { quietDecisionMade = v; },
@@ -333,41 +585,21 @@
     parseByBytes = aiCmGeminiParse.parseByBytes;
     parseByLines = aiCmGeminiParse.parseByLines;
     parseBatchExecute = aiCmGeminiParse.parseBatchExecute;
-    handleSalvagedOuter = aiCmGeminiParse.handleSalvagedOuter;
-    salvagePartialFrame = aiCmGeminiParse.salvagePartialFrame;
   } else {
-    // Модуль не подключён (у уже установленного расширения Chrome остался прежний registration
-    // с прежним id: MV3 не перечитывает js[] под существующим id). Деградация мягкая — без
-    // падений, но парсинг кадров при этом выключен ЦЕЛИКОМ (не только tolerant-salvage):
-    // parseBatchExecute отдаёт пустой список ходов, и ingest получает 0 ходов. Увидели это
-    // сообщение в консоли — перезагрузите расширение (или поднимите id в core/background.js).
     debugLog('log', '[gemini-intercept] core/gemini-parse.js не подключён — ' +
       'парсинг кадров batchexecute недоступен (проверьте регистрацию content script)');
     parseByBytes = function () { };
     parseByLines = function () { };
     parseBatchExecute = function () { return []; };
-    handleSalvagedOuter = function () { };
-    salvagePartialFrame = function () { return 0; };
   }
 
-  // ===== v2.0 (Phase 3 step 9): SSE-кластер (перехват сети) вынесен в core/gemini-sse.js =====
-  // Модуль подключён в core/background.js ПЕРЕД этим файлом и отдаёт свой API на window.
-  // Уехала ТОЛЬКО установка врапперов: подмена window.fetch (batchexecute: метаданные запроса,
-  // гард stale-conv на ответе, stream-ingest, DIAG_TOKENS-скан, тихий catch) и подмена
-  // OriginalXHR.prototype.open/setRequestHeader/send. Ингест, оркестрация пагинации,
-  // диагностика и опознание RPC остались в ядре и своих модулях: функции приходят в модуль
-  // значениями, а ЖИВОЕ состояние — геттерами/сеттерами (currentConvId/convEpoch/
-  // autoScrollBlocked/autoScrollUnblockTimer/diagScannedCount), потому что его читает и пишет
-  // не только кластер (pushState-сброс, лоадер, ingest) — копия значения разошлась бы с
-  // оригиналом. Алиас installNetworkHooks сохраняет прежнее МЕСТО установки врапперов.
-  var aiCmGeminiSse = (typeof window !== 'undefined' && window.AiCmGeminiSse) || null;
-  var installNetworkHooks = null;
   if (aiCmGeminiSse) {
     aiCmGeminiSse.__bind({
       // Функции ядра (декларации хойстятся — значения доступны на момент bind).
       ingest: aiCmIngestFwd,
       getConvId: getConvId,
       // Алиасы соседних модулей (rpc/diag): к этому моменту уже назначены выше.
+      isBatchexecuteRpc: isBatchexecuteRpc,
       isHistoryRpc: isHistoryRpc,
       isIngestRpc: isIngestRpc,
       convIdFromBody: convIdFromBody,
@@ -397,37 +629,11 @@
     });
     installNetworkHooks = aiCmGeminiSse.installNetworkHooks;
   } else {
-    // Модуль не подключён (у уже установленного расширения Chrome остался прежний
-    // registration с прежним id: MV3 не перечитывает js[] под существующим id).
-    // Деградация мягкая: страница работает как обычно, но пассивные снимки (fetch/XHR)
-    // в ingest не попадают — история собирается активными путями (vf5/пагинация/лоадер).
     debugLog('log', '[gemini-intercept] core/gemini-sse.js не подключён — ' +
       'перехват сети (fetch/XHR) недоступен, пассивные снимки не ингестятся (проверьте регистрацию content script)');
     installNetworkHooks = function () { };
   }
 
-  // ===== v2.0 (Phase 3 step 10): кластер пагинации подключён из core/pagination/pagination.js =====
-  // Модуль отдан в js[] core/background.js ПОСЛЕ core/gemini-sse.js и ПЕРЕД этим файлом.
-  // Функции приходят значениями (декларации ядра хойстятся — bind выполняется ниже их
-  // объявлений, а ссылки на них в теле __bind разрешаются на момент вызова). Состояние —
-  // геттерами/сеттерами: почти каждая переменная читается и пишется вне кластера (ingest,
-  // rontgenPagination, notifyLoaderState, loadFullHistoryInvisibly, emitBaseSnapshot),
-  // поэтому копия значения разошлась бы с оригиналом ровно там, где ошибается полнота.
-  // ro-хватает геттера: кластер их не пишет (проверено tools/analyze-pagination-bind.js).
-  var aiCmGeminiPagination = (typeof window !== 'undefined' && window.AiCmGeminiPagination) || null;
-  var classifyOpaque = null;
-  var edges8 = null;
-  var walkOpaque = null;
-  var findCursors = null;
-  var extractCursor = null;
-  var classifyOpaqueWide = null;
-  var extractCursorWide = null;
-  var refreshMinOrderTracking = null;
-  var paginateLoop = null;
-  var finishQuiet = null;
-  var runCompletenessProbe = null;
-  var runCompletenessWatchdog = null;
-  var finishWatchdogDecision = null;
   if (aiCmGeminiPagination) {
     aiCmGeminiPagination.__bind({
       // Функции ядра.
@@ -510,19 +716,11 @@
     walkOpaque = aiCmGeminiPagination.walkOpaque;
     findCursors = aiCmGeminiPagination.findCursors;
     extractCursor = aiCmGeminiPagination.extractCursor;
-    classifyOpaqueWide = aiCmGeminiPagination.classifyOpaqueWide;
     extractCursorWide = aiCmGeminiPagination.extractCursorWide;
     refreshMinOrderTracking = aiCmGeminiPagination.refreshMinOrderTracking;
     paginateLoop = aiCmGeminiPagination.paginateLoop;
-    finishQuiet = aiCmGeminiPagination.finishQuiet;
     runCompletenessProbe = aiCmGeminiPagination.runCompletenessProbe;
-    runCompletenessWatchdog = aiCmGeminiPagination.runCompletenessWatchdog;
-    finishWatchdogDecision = aiCmGeminiPagination.finishWatchdogDecision;
   } else {
-    // Модуль не подключён (у уже установленного расширения Chrome остался прежний
-    // registration с прежним id: MV3 не перечитывает js[] под существующим id). Деградация
-    // мягкая: докачивание полной истории и контроль полноты выключены, активные пути
-    // (vf5/лоадер скрытого скролла) продолжают собирать базу как обычно.
     debugLog('log', '[gemini-intercept] core/pagination/pagination.js не подключён — ' +
       'тихая пагинация и контроль полноты (probe/watchdog) недоступны (проверьте регистрацию content script)');
     classifyOpaque = function () { return false; };
@@ -530,35 +728,12 @@
     walkOpaque = function () { };
     findCursors = function (node, out) { if (out) out.length = 0; };
     extractCursor = function () { return null; };
-    classifyOpaqueWide = function () { return false; };
     extractCursorWide = function () { return null; };
     refreshMinOrderTracking = function () { };
     paginateLoop = function () { };
-    finishQuiet = function () { };
     runCompletenessProbe = function () { };
-    runCompletenessWatchdog = function () { };
-    finishWatchdogDecision = function () { };
   }
 
-  // ===== v2.0 (Phase 3 step 11): кластер лоадера подключён из core/gemini-loader-scroll.js =====
-  // Модуль идёт в js[] core/background.js ПОСЛЕ core/pagination/pagination.js и ПЕРЕД этим
-  // файлом. Блок стоит ЗДЕСЬ, а не рядом с алиасами скрытого скролла (строка ~120): часть
-  // зависимостей — это не объявления, а значения, которые заполняют чужие __bind-блоки.
-  // findScrollContainer (var, строка 123), extractCursorWide (403), paginateLoop (405) и
-  // runCompletenessProbe (407) объявлены как `var ... = null;` и получают значение в блоках
-  // скрытого скролла и пагинации — выше строки 520 четыре зависимости уехали бы в модуль как
-  // null. Функции (kind=fn) передаются значениями: их объявления хойстятся и к моменту
-  // __bind уже существуют. Состояние передаётся ЖИВЫМИ геттерами/сеттерами: прогон лоадера
-  // читается и пишется и здесь (stable-stop оракул, сброс бюджета коллапс-ретраев при смене
-  // чата, активный vf5-путь), и копия разошлась бы с оригиналом там, где ошибается полнота.
-  // Состояние прогона (loaderState, lastLoaderDoneReason, collapseRetries,
-  // loaderRetryUsedMap) объявлено НИЖЕ и остаётся здесь — см. указатель на месте баннера.
-  // Автозапуск отдаётся пагинации ФОРВАРДЕРОМ: её __bind выполняется раньше (строка 411),
-  // поэтому прямое `maybeStartLoader: maybeStartLoader` зафиксировало бы null.
-  var aiCmGeminiLoaderScroll = (typeof window !== 'undefined' && window.AiCmGeminiLoaderScroll) || null;
-  var maybeStartLoader = null;
-  var loadFullHistoryInvisibly = null; // ядро его не вызывает: консольный хэндл ставит сам модуль
-  function aiCmMaybeStartLoaderFwd() { return maybeStartLoader ? maybeStartLoader() : undefined; }
   if (aiCmGeminiLoaderScroll) {
     aiCmGeminiLoaderScroll.__bind({
       // Функции ядра.
@@ -638,43 +813,20 @@
       get tapeWasUsedInThisColdStart() { return tapeWasUsedInThisColdStart; },
     });
     maybeStartLoader = aiCmGeminiLoaderScroll.maybeStartLoader;
-    loadFullHistoryInvisibly = aiCmGeminiLoaderScroll.loadFullHistoryInvisibly;
   } else {
-    // Модуль не подключён (у уже установленного расширения Chrome остался прежний
-    // registration с прежним id: MV3 не перечитывает js[] под существующим id). Деградация
-    // заметная: скрытый доскролл полной истории и его автозапуск выключены — база
-    // собирается активными путями (vf5 / тихая пагинация) без докрутки до начала чата.
     debugLog('log', '[gemini-intercept] core/gemini-loader-scroll.js не подключён — ' +
       'скрытый доскролл полной истории и его автозапуск недоступны (проверьте регистрацию content script)');
     maybeStartLoader = function () { };
   }
 
-
-
-  // ===== v2.0 (Phase 3 step 12): ingest-кластер подключён из core/gemini-ingest.js =====
-  // Объявления кластера удалены из ядра; их место занял объект связи ниже.
-  // Блок стоит ПОСЛЕ ветки else лоадера (строка 631), потому что 11 поздних
-  // алиасов дозаполняются блоками ранних модулей — только к этому месту все они живые.
-  // Состояние передаётся ЖИВЫМИ геттерами/сеттерами: кластер пишет в эти переменные,
-  // и при передаче копией (обычным свойством) ядро читало бы устаревшее значение.
-  var aiCmGeminiIngest = (typeof window !== 'undefined' && window.AiCmGeminiIngest) || null;
-  var aiCmGeminiFiles = (typeof window !== 'undefined' && window.AiCmGeminiFiles) || null;
-  var ingest = null;
-  var handleOuter = null;
-  var emitBaseSnapshot = null;
-  var mergeRestoredTurns = null;
-  // Форвардеры: ядро зовёт их, а они проксируют в модуль ПОСЛЕ привязки.
-  function aiCmIngestFwd(raw, opts) { return ingest ? ingest(raw, opts) : undefined; }
-  function aiCmHandleOuterFwd(outer, out_, src) { return handleOuter ? handleOuter(outer, out_, src) : undefined; }
-  function aiCmEmitBaseSnapshotFwd() { return emitBaseSnapshot ? emitBaseSnapshot() : undefined; }
   if (aiCmGeminiIngest) {
     aiCmGeminiIngest.__bind({
       // Функции ядра (значением).
-      buildJsonSkeleton: buildJsonSkeleton,
+      buildJsonSkeleton: aiCmPayload.buildJsonSkeleton,
       getConvId: getConvId,
-      structureMap: structureMap,
-      collectAttachments: collectAttachments,
-      collectContent: collectContent,
+      structureMap: aiCmPayload.structureMap,
+      collectAttachments: aiCmPayload.collectAttachments,
+      collectContent: aiCmPayload.collectContent,
       activeRefresh: activeRefresh,
       aiCmArchiveTierApply: aiCmArchiveTierApply,
       sanitizeMessagesForEmit: sanitizeMessagesForEmit,
@@ -792,9 +944,6 @@
     emitBaseSnapshot = aiCmGeminiIngest.emitBaseSnapshot;
     mergeRestoredTurns = aiCmGeminiIngest.mergeRestoredTurns;
   } else {
-    // Модуль не подключён (у уже установленного расширения Chrome остался прежний
-    // registration с прежним id: MV3 не перечитывает js[] под существующим id).
-    // Деградация заметная: приём снимков базы выключен целиком, в консоли внятный лог.
     debugLog('log', '[gemini-intercept] core/gemini-ingest.js не подключён — ' +
       'приём снимков базы и выход снимка недоступны (проверьте регистрацию content script)');
     ingest = function () { };
@@ -802,9 +951,7 @@
     emitBaseSnapshot = function () { };
     mergeRestoredTurns = function () { };
   }
-  // v2.0 (Gemini files): модуль скачивания вложений. Биндим ПОСЛЕ ingest-кластера:
-  // emitSnapshot — форвардер окончательного снимка (модуль зовёт его после текста
-  // файла), originalFetch — нативный fetch MAIN-мира, getConvId — граница чата.
+
   if (aiCmGeminiFiles && typeof aiCmGeminiFiles.__bind === 'function') {
     try {
       aiCmGeminiFiles.__bind({
@@ -814,632 +961,38 @@
         diagLine: function (tag, fields) {
           try {
             debugLog('log', '[gemini-files] ' + String(tag || '') + ' ' + JSON.stringify(fields || {}));
-          } catch (eDiagGF) { }
+          } catch (eDiagGF) { /* ignore */ }
         }
       });
     } catch (eBindGF) {
       debugLog('log', '[gemini-intercept] gemini-files __bind не удался: ' + (eBindGF && eBindGF.message || eBindGF));
     }
   }
-  // v33: флаг «Подробные логи» транслируется из content.js (ISOLATED) через CustomEvent
-  // (в MAIN-мире chrome.storage недоступен — как в остальных перехватчиках)
-  try { window.addEventListener('ai-cm-debug-logs', function (ev) { __aiCmSetDebugLogs(!!(ev && ev.detail)); }); } catch (e) { }
 
-  // ---- накопители вложений (глобально, на всю сессию; сбрасываются при смене чата) ----
-  // ===== v2.0 (Phase 3 step 12): consts-media перенесено в core/gemini-ingest.js =====
-  var attachSeen = {};
-  var attachTokens = 0;
-  var attachBreak = { imgTokens: 0, docTokens: 0, imgCount: 0, docCount: 0 };
-  var loggedAttach = false;
-
-  var turnsMap = {};
-  var lastOrderedIds = []; // последний финальный порядок id из emitBaseSnapshot (для дампа диагностики)
-  var lastBaseTextLen = 0; // фактический textLen последнего эмитнутого снимка базы (для перезаписи пола)
-  var orderCounter = 0;
-  var prependCursor = -1; // v33: глобальный указатель отрицательных order для старших страниц
-  var loggedOk = false;
-  var loggedErr = false;
-  var loggedStructure = false;
-  // ===== v2.0 (Phase 3 step 12): DEBUG_STRUCTURE перенесено в core/gemini-ingest.js =====
-  var loggedRontgen = false;
-
-  // v2.0 (Phase 3 step 1): счётчик и лимит сканирования остаются в ядре — их читают и пишут
-  // сетевые хуки fetch/XHR. Сама диагностика (diagCanScan/diagIsStream/diagScanResponse и
-  // их константы) уехала в core/gemini-diag.js и приходит сюда через bind-алиасы выше.
-  var diagScannedCount = 0;
-  var DIAG_MAX_SCANNED = 200;
-
-  // ---- v16: приватный рентген id хода ----
-  var idmapCalls = 0;
-  // ===== v2.0 (Phase 3 step 12): IDMAP_MAX перенесено в core/gemini-ingest.js =====
-
-  // ---- автоскролл (сбрасывается при смене чата, чтобы собрал историю нового чата) ----
-  // v2.0 (этап 2/3): логика скролла и её константы (AUTO_*, DOM_READY_INTERVAL) переехали
-  // в core/gemini-hidden-scroll.js; здесь остаётся только состояние, общее с ядром.
-  var autoScrollStarted = false;
-  // ---- v4x: готовность DOM перед автоскроллом + retry ----
-  var conversationOpenedAt = Date.now(); // время открытия чата (для диагностики auto-scroll)
-  var DOM_READY_MAX_WAIT = 5000;         // таймаут ожидания готовности DOM
-  var MIN_HISTORY_ELEMENTS = 10;         // порог готовности по числу элементов истории
-
-  // ---- тихая пагинация (сбрасывается при смене чата) ----
-  var quietActive = false;
-  var historyFullByQuiet = false;
-  var reachedStart = false; // тихая пагинация дошла до начала (курсора больше нет)
-  var reachedStartByScroll = false; // v61diag: reachedStart, установленная confirmed-by-scroll лоадера (только диагностика)
-  var quietPaginated = false;
-  var quietDecisionMade = false;
-  // v1.13.1: доверие к полноте базы. quietIncompleteNoStart — тихий цикл завершился
-  // «курсор пропал», но reachedStart=false (начало не подтверждено) → база НЕПОЛНАЯ.
-  // lastCycleEndedHidden — последний цикл пагинации/лоадера завершился при скрытой
-  // вкладке (Win+L): доверие к baseComplete при возврате видимости сбрасывается.
-  var quietIncompleteNoStart = false;
-  var lastCycleEndedHidden = false;
-  var pendingCursor = null;
-  var lastCursorSource = ''; // v1.6 (D16): последний источник continuation-курсора (passive/vf5/pag/fbb/none)
-  // v69: completeness oracle + watchdog (единый источник правды полноты)
-  var serverFirstHash = '';      // firstMsgHash головы с сервера (последняя страница пагинации)
-  var lastHeadToken = null;      // токен, чей ответ пришёл без continuation-курсора (голова)
-  // H9b (retain-last-good): wide-курсор живёт в ЕДИНСТВЕННОМ волатильном слоте
-  // lastPaginateOuter (пишется на каждом успешном парсе hNvQHb), и оборванный финальный
-  // шаг тихой пагинации перезаписывает его битой/терминальной страницей (без opaque-строк)
-  // ровно когда нужен контрольный probe → wideCursor=no. Здесь — last-good: фиксируется
-  // ТОЛЬКО на здоровом шаге пагинации (added>0 ИЛИ живой курсор, шаг не сломан, src='pag'),
-  // сломанный шаг НЕ перезаписывает; подаётся ВХОДОМ запроса probe (oracle (b) и
-  // fallback-top), источником complete (probe-terminal) НЕ является.
-  var lastGoodWideCur = null;    // H9b: { conv, cur, ts } — wide-курсор последнего здорового шага
-  var lastGoodProbeMeta = null;  // H9b: { conv, atEncoded, baseUrl, headers, ts } — метаданные запроса
-  var completenessWatchdogRetries = {}; // convId → число дозапусков лоадера (≤3)
-  var watchdogFiredMap = {};     // convId → true (не гонять probe параллельно)
-  // v73: трекинг «старших» добавлений вне пагинации (passive/vf5/tape) —
-  // инвалидация scroll-proof оракула (независимое подтверждение начала).
-  var lastOlderNonPagAddAt = 0;  // момент последнего старшего добавления вне 'pag'
-  var minOrderSeen = Infinity;   // минимум order по базе (монотонно убывает)
-  // v74: трекинг стабильности счётчика базы (для loader-stable-stop)
-  var lastBaseCount = -1;
-  var lastBaseCountChangeAt = 0;
-  // v82 (контекст-перенос, живой pendingCursor + мёртвый лоадер): независимый источник
-  // полноты floor-confirmed. Чат с floor и живым курсором, где лоадер скипнут
-  // (already-done/cache-complete) и не даёт done reason=top → stableCheck74 из
-  // notifyLoaderState(false) молчит → baseComplete=false вечно и автоэкспорт не стреляет.
-  // Полнота по полу: база стабильна >=5с И не ниже пола → подтверждаем сами, без лоадера.
-  var floorConfirmDebounceTimer = null; // v82: debounce 5500мс (устанавливается в noteBaseCountChange)
-  // ===== v2.0 (Phase 3 step 13.3): ОРАКУЛ ПОЛНОТЫ (ВЫНЕСЕН В core/gemini-oracle.js) =====
-  // Здесь были источник полноты floor-confirmed (stableFloorConfirm), v74-трекер
-  // изменения счётчика базы (noteBaseCountChange) с debounce-триггером 5500мс. Оба тела
-  // живут в модуле, подключение — блоком __bind НИЖЕ (после блока архива и до
-  // installNetworkHooks — как у предыдущих шагов).
-  // Состояние (floorConfirmDebounceTimer) осталось ЗДЕСЬ и уезжает в модуль живой парой
-  // геттер/сеттер: таймер, поставленный модулем, виден ядру той же переменной, а не копией.
-  // Логика сюда НЕ возвращается: правки оракула — в core/gemini-oracle.js.
-  var aiCmGeminiOracle = (typeof window !== 'undefined' && window.AiCmGeminiOracle) || null;
-
-  // Форвардеры — ИМЕННО function declaration: объявления хойстятся, поэтому вызов
-  // notifyLoaderState из checkConvChange (ниже по файлу) и передачи значений в чужие
-  // __bind-блоки выше этой строки (diag, rpc/parse, лоадер, пагинация, архив) не тронуты —
-  // к моменту любого из них имя уже существует. Без модуля деградация безмолвная:
-  // undefined вместо вердикта, ни один вызов не бросает.
-  function noteBaseCountChange() { return aiCmGeminiOracle ? aiCmGeminiOracle.noteBaseCountChange() : undefined; }
-  function notifyLoaderState(convId, running) { return aiCmGeminiOracle ? aiCmGeminiOracle.notifyLoaderState(convId, running) : undefined; }
-  function aiCmDiagHash6(id, text) { return aiCmGeminiOracle ? aiCmGeminiOracle.aiCmDiagHash6(id, text) : undefined; }
-  function aiCmDiagTurnEdge(turns, which) { return aiCmGeminiOracle ? aiCmGeminiOracle.aiCmDiagTurnEdge(turns, which) : undefined; }
-  function aiCmOrderedTurns() { return aiCmGeminiOracle ? aiCmGeminiOracle.aiCmOrderedTurns() : undefined; }
-  // v53: поколение курсора — каждый history-write с continuation-курсором инкрементит;
-  // лоадер по смене поколения сбрасывает счётчики стабилизации (noGrowth) и столла (stallRetry),
-  // т.е. любой history-write с курсором «оживляет» цикл.
-  var cursorEpoch = 0;
-  // v46: сигнал «есть старшая история» — в начальном history-RPC (hNvQHb) найден
-  // opaque continuation-курсор (extractCursor). Сбрасывается только при смене чата.
-  var olderHistorySeen = false;
-  var loggedMultiCursor = false;
-  var PAGINATE_CAP = 25;   // v68: страховочный потолок ≤ 25 страниц (было 60); warn при достижении
-  var PAGINATE_TIME_CAP_MS = 60000; // v68: страховочный потолок ≤ 60 секунд на прогон
-  // v68: состояние прогона пагинации (страница/время) — сбрасывается при смене чата
-  var paginationRun = { pageCount: 0, startTs: 0 };
-  var lastPaginateOpaqueCandidates = null;
-  var lastPaginateOuter = null; // последний outer для дампа в paginateLoop
-  var lastAllStrings = []; // дамп всех строк длиной 20..2000 из последнего outer
-  var lastFailedSkeleton = null; // скелет последней непарсящейся страницы (для дампа диагностики)
-  // H9: последний шаг тихой пагинации «сломан» (added=0, курсора нет, страница не распарсилась
-  // ИЛИ opaque-кандидатов 0) → scroll-top-proof (a) из serverFirstHash последней «живой» страницы
-  // циркулярен и НЕ используется. Сброс при реальном добавлении/живом курсоре и при новом прогоне.
-  var lastPagStepBroken = false;
-  // v1.15 (BUG «холодное открытие без полной истории»): страница hNvQHb вернула НЕ данные,
-  // а ошибку (inner !== string, напр. BardErrorInfo code 1177: «попробуйте позже»). Такая
-  // страница НЕ является концом истории: курсор прошлого шага жив, окно надо повторить.
-  var lastHnvPageError = false;   // выставлен handleOuter при распознании ошибки
-  var pagErrorRetries = 0;        // ретраев окна в текущем тихом прогоне (сброс при depth 0)
-  var PAGINATE_ERROR_RETRY_CAP = 3;    // максимум повторов одного окна после ошибки
-  var PAGINATE_ERROR_BACKOFF_MS = 2000; // база растущей паузы (2000*N мс)
-  // O-48 (Gemini parseByBytes fail на длинных JSON-ответах >900KB): обрыв JSON-кадра
-  // batchexecute перестаёт быть «тихой» телеметрией. Диаг-числа (declaredN/availableBytes/
-  // reEncodedLen/rawLen) отделяют клэмп объявленной длины от разъезда единиц среза.
-  // O-50 (2026-09-25, живой лог 15:20:35) уточнил корень: единица среза — СИМВОЛ, а не байт
-  // (declaredN ≈ rawLen минус заголовок при clamped=0), см. parseByBytes ниже.
-  // Заполняет parseByBytes/parseByLines; читает СРАЗУ после
-  // своего parseBatchExecute тот, кто его вызвал (ingest/probe/watchdog).
-  var lastFrameParseFail = null;
-  // O-48: последний parse-fail именно ingest-парса (src пассива/vf5/pag/stream). Обрезанный
-  // кадр — НЕ доказательство терминальной страницы: оракул loader-stable-stop не подтверждает
-  // по такой базе полноту (окно 120с — в пределах одного холодного прогона).
-  var lastIngestParseFail = null;
-  // v1.16 (1177-BYPASS): серия подряд идущих ошибок-страниц в прогоне (для снижения темпа —
-  // 1177 = троттлинг старых окон) и пер-чат флаг «эскалация на нативный скролл выполнена»
-  // (защита от вечной петли: на один чат эскалация срабатывает один раз).
-  var quietErrStreak = 0;
-  var nativeEscalationUsedMap = {}; // convId → true — 1177→нативный скролл уже эскалирован
-  var nativeEscalationFor = null;   // convId — лоадер сейчас бежит ПО ЭСКАЛАЦИИ (hide разрешён)
-  // v1.15: тихая пагинация завершилась ЧИСТО (без ошибки-страницы и без живого курсора) —
-  // сеть честно отдала «старших страниц больше нет». Разрешает лоадеру подтвердить полноту
-  // на физическом верхе даже при base < устаревшего пола (чат ужат/укорочен на сервере).
-  var quietEndedClean = false;
-  var lastCleanEndBaseCount = -1; // база на момент первого collapse после чистого конца (сравнение на повторе)
-  // ---- виртуальный F5 для хвоста ----
-  var lastHeaders = null;
-  var lastAtEncoded = '';
-  var lastBaseUrl = '';
-  var lastReqId = 0;
-  var activeSeq = 0;
-  var activeDisabled = false;
-  var activeBusy = false;
-  var lastActiveAt = 0;
-  var lastVf5ActivityAt = Date.now(); // v40: последняя активность (DOM-мутации/пассивный batchexecute/смена чата)
-  // ===== v2.0 (Phase 3 step 12): REFRESH_MIN_MS перенесено в core/gemini-ingest.js =====
-  var loggedActiveStatus = false;
-  // ===== v2.0 (Phase 3 step 12): observer-mut перенесено в core/gemini-ingest.js =====
-  var scrollRecentUntil = 0; // подавление rebuild-сброса пока идёт скролл (мутации от рендера)
-
-  // ---- v20: защита автоскролла в переходном окне ----
-  var autoScrollBlocked = false;
-  var autoScrollUnblockTimer = null;
-
-  // ---- v4y: автозапуск лоадера полной истории (loadFullHistoryInvisibly) ----
-  // Запуск НЕ зависит от wasFull/baseComplete/historyFullByQuiet/rebuild-флагов:
-  // эвристика полноты ложно-положительна на холодном открытии (wasFull=true при ~20 блоках),
-  // из-за чего лоадер молчал. Критерий запуска — только convId + идемпотентность за сессию.
-  var loaderDoneMap = {};   // convId → true (один запуск на чат за сессию страницы)
-  var loaderRunningFor = null;
-  var loaderBadgeTimer = null; // v4z: отложенный фолбэк бейджа после смены чата
-  var oracleIncompleteSeen = {}; // v1.6 (D15): convId → true — оракул сказал incomplete (для обхода cache-complete)
-  var oracleRerunUsedMap = {};   // v1.6 (D15): convId → true — единственный ре-ран лоадера уже использован
-  // v30.6: convId, для которых в текущей сессии принята кэш-лента (ai-cm-restored-history).
-  // При кэш-ленте лоадер не нужен — история уже в базе. v77: Set — has/add; защита от
-  // повторного tape-restore в рамках жизни страницы.
-  var cacheRestoredMap = new Set();
-
-  // T1 (v1.16): ПЕРВЫЙ ЯРУС — архив. Записи {count, textLen} по convId, полученные
-  // событием ai-cm-archive-restore от content.js (ISOLATED читает chrome.storage.local:
-  // MAIN-мир chrome.* не касается — инвариант мировой изоляции). Архив — независимое
-  // доказательство полноты (archive-complete) и авторитет для пола (монотонно вверх).
-  var archiveTierByConv = {};
-  // convId, для которых архив уже влит в базу в этой сессии страницы (дедуп merge).
-  var archiveMergedMap = new Set();
-
-  // ===== v2.0 (Phase 3 step 13.3): ОРАКУЛ ПОЛНОТЫ (ВЫНЕСЕН В core/gemini-oracle.js) =====
-  // Здесь была notifyLoaderState (v42/v53/v78) с вложенным stableCheck74: состояние
-  // лоадера наружу по convId (событие ai-cm-loader-state), loader-stable-stop, ветка
-  // O-48 parse-fail, clean-end-подтверждение и самоунижение устаревшего пола. Тело живёт
-  // в core/gemini-oracle.js, вызов из checkConvChange идёт через форвардер выше.
-  // Логика сюда НЕ возвращается: правки оракула — в модуле.
-
-
-  // ---- v27/vXX: пол (floor) через localStorage с версионированием по PARSER_VERSION ----
-  // Ключ включает версию парсера; при несовпадении версии сохранённый пол игнорируется
-  // и перезаписывается. Реализация вынесена в utils/gemini-intercept-logic.js.
-  var parserVersion = '';
-  try {
-    if (typeof window !== 'undefined' && window.GeminiBatchexecuteParser && window.GeminiBatchexecuteParser.PARSER_VERSION) {
-      parserVersion = window.GeminiBatchexecuteParser.PARSER_VERSION;
-    }
-  } catch (e) { }
-  function loadFloor(convId) {
-    if (typeof window === 'undefined' || !window.GeminiInterceptLogic) return null;
-    return window.GeminiInterceptLogic.loadFloor(convId, parserVersion, localStorage);
-  }
-  function saveFloor(convId, count, effectiveLen) {
-    if (typeof window === 'undefined' || !window.GeminiInterceptLogic) return;
-    window.GeminiInterceptLogic.saveFloor(convId, parserVersion, count, effectiveLen, localStorage);
-  }
-  // v1.16.5 (T1-fix#5): ЕДИНСТВЕННАЯ точка ПОНИЖЕНИЯ пола — отдельная от saveFloor (HWM
-  // «пол двигается только вверх» не тронут). Вызывается только по доказательству чистого
-  // конца истории: вердикт selfHealFloorVerdict (оракул полноты) либо уже доказанная
-  // clean-end ветка collapse-гарда лоадера. Возвращает запись пола или null.
-  function selfHealFloor(convId, count, effectiveLen, source) {
-    if (typeof window === 'undefined' || !window.GeminiInterceptLogic) return null;
-    if (typeof window.GeminiInterceptLogic.writeSelfHealedFloor !== 'function') return null;
-    return window.GeminiInterceptLogic.writeSelfHealedFloor(
-      convId, parserVersion, count, effectiveLen, source, localStorage);
-  }
-
-  // ================= v17: отслеживание смены чата в SPA =================
-  function getConvId() {
-    try {
-      var m = location.pathname.match(/\/app\/(?!prompts(?:\/|$)|new(?:\/|$)|apikey(?:\/|$))([A-Za-z0-9_-]+)/);
-      return m ? m[1] : '';
-    } catch (e) { return ''; }
-  }
-  var currentConvId = getConvId();
-
-  // v59: epoch чата — инкремент при каждой SPA-смене (resetForNewConversation)
-  var convEpoch = 0;
-  // v62: флаг «лента восстановлена из кэша в этом холодном старте» — true ТОЛЬКО при
-  // tape-restore action=used; сбрасывается при каждом convEpoch++ (смена чата/сеанса).
-  var tapeWasUsedInThisColdStart = false;
-  // v62: флаг «после старта лоадера был ingest src=vf5 с overlapCount>0» — доказательство,
-  // что база собрана из последовательности, а не из одного случайного passive-снапшота.
-  var vf5OverlapSinceLoaderStart = false;
-  // v63: база подтверждена только через sanity-фолбэк (без proof tape/vf5-overlap) —
-  // экспорт разрешён, но помечается [LOW CONFIDENCE]_ в имени файла.
-  var isLowConfidenceBase = false;
-  // v59: тег запроса — convId/epoch на момент ОТПРАВКИ (привязка ответа к запросу)
-  function captureReqTag() { return { conv: getConvId(), epoch: convEpoch }; }
-  // v59: гард при обработке ответа — тег запроса vs ТЕКУЩИЙ convId/epoch.
-  // Не совпало → НЕ ингестировать (ответ уходил для другого чата/эпохи).
-  function isStaleReqTag(tag, src) {
-    if (!tag) return false;
-    var cur = getConvId();
-    if ((tag.conv && tag.conv !== cur) || tag.epoch !== convEpoch) {
-      debugLog('log', '[AI CM][ingest] drop stale-conv reqConv=' + (tag.conv || '(none)') + ' curConv=' + (cur || '(none)') + ' src=' + src);
-      // v61diag: merge-decision для дропа устаревшего ответа (решение не меняется)
-      debugLog('log', '[AI CM][merge-decision] action=drop incomingSrc=' + src + ' incomingConvId=' + (tag.conv || '(none)') +
-        ' existingMsgs=' + baseSize() + ' incomingMsgs=0 overlapCount=0 disjointFlag=false reason=stale-conv');
-      return true;
-    }
-    return false;
-  }
-
-  function resetForNewConversation() {
-    convEpoch++; // v59: старые ответы (тег с прошлой эпохой) больше не ингестируются
-    tapeWasUsedInThisColdStart = false; // v62: новая эпоха — кэш прошлой ленты больше не считается
-    vf5OverlapSinceLoaderStart = false; // v62: новая эпоха — vf5-overlap прошлой ленты не считается
-    isLowConfidenceBase = false; // v63: новая эпоха — low-confidence прошлой ленты не считается
-    turnsMap = {};
-    attachSeen = {};
-    attachTokens = 0;
-    attachBreak = { imgTokens: 0, docTokens: 0, imgCount: 0, docCount: 0 };
-    // Вложения принадлежат ОДНОМУ разговору: очередь и тексты не переезжают
-    // в следующий чат (epoch модуля отбрасывает ответы, пришедшие после сброса).
-    try {
-      if (aiCmGeminiFiles && typeof aiCmGeminiFiles.gfReset === 'function') aiCmGeminiFiles.gfReset(getConvId());
-    } catch (eResetGF) { }
-    orderCounter = 0;
-    prependCursor = -1;
-    loggedOk = false;
-    loggedErr = false;
-    loggedStructure = false;
-    loggedRontgen = false;
-    loggedAttach = false;
-    loggedMultiCursor = false;
-    lastPaginateOpaqueCandidates = null;
-    lastFailedSkeleton = null;
-    idmapCalls = 0;
-    pendingCursor = null;
-    olderHistorySeen = false; // v46
-    quietActive = false;
-    historyFullByQuiet = false;
-    reachedStart = false;
-    reachedStartByScroll = false; // v61diag
-    serverFirstHash = ''; // v69
-    lastHeadToken = null; // v69
-    lastGoodWideCur = null; // H9b: retained last-good не переносится на другой чат
-    lastGoodProbeMeta = null; // H9b
-    lastOlderNonPagAddAt = 0; // v73
-    minOrderSeen = Infinity; // v73
-    lastBaseCount = -1; // v74
-    lastBaseCountChangeAt = 0; // v74
-    oracleIncompleteSeen = {}; // v1.6 (D15): сброс при смене чата
-    oracleRerunUsedMap = {};   // v1.6 (D15)
-    // v1.6 (D19): покинутый чат снимается с «уже восстановлено» — при SPA-возврате
-    // лента обязана ре-мержиться (база=тейп∪сеть, голова истинная, пол не ниже сети).
-    // Внутри одного непрерывного визита гард остаётся (skip reason=already-restored).
-    cacheRestoredMap.clear(); // Set (v77) — как has/add в tape-restore listener, без try/catch
-    // T1 (v1.16): первый ярус — смена чата: снимаем признак «архив влит» (при SPA-возврате
-    // архив обязан ре-мержиться в новую базу), сами данные архива по convId не теряем —
-    // они приходят от content.js и ключуются convId.
-    archiveMergedMap.clear();
-    // T1 (v1.16): база этого чата очищена (turnsMap={}) → признак «архив применён»
-    // снимается, иначе при SPA-возврате архив не сможет повторно взвести
-    // archive-complete (вердикт переоценится в emitBaseSnapshot после ре-мержа).
-    try {
-      var __cidArcReset = getConvId();
-      if (__cidArcReset && archiveTierByConv[__cidArcReset]) {
-        archiveTierByConv[__cidArcReset].completeApplied = false;
-        archiveTierByConv[__cidArcReset].verdictLogged = '';
-      }
-    } catch (eArcReset) { swallowSoft(eArcReset, 'gemini:resetForNewConversation-archive-latch'); }
-    lastLoaderDoneReason = ''; // v78: done-reason прошлого чата не должен открывать stable-stop оракул
-    collapseRetries = 0; // v1.14.2 (COLLAPSE-GUARD): смена convId — новый бюджет коллапс-ретраев
-    lastPagStepBroken = false; // H9: смена convId — сброс флага «последний шаг тихой пагинации сломан»
-    lastHnvPageError = false;  // v1.15: смена чата — сброс маркера ошибки-страницы
-    pagErrorRetries = 0;       // v1.15: смена чата — новый бюджет ретраев окна
-    quietEndedClean = false;   // v1.15: смена чата — новый цикл «чистого конца» не переносится
-    lastCleanEndBaseCount = -1; // v1.15
-    quietErrStreak = 0; // v1.16 (1177-PACE): смена чата — серия ошибок-страниц не переносится
-    nativeEscalationFor = null; // v1.16 (1177-BYPASS): смена чата — маркер эскалации снимается
-    quietPaginated = false;
-    quietDecisionMade = false;
-    // v68: сброс счётчиков прогона пагинации при смене чата (conv-changed → перезапуск лоадера)
-    if (typeof window !== 'undefined' && window.GeminiInterceptLogic && window.GeminiInterceptLogic.resetPaginationCounters) {
-      paginationRun = window.GeminiInterceptLogic.resetPaginationCounters(paginationRun);
-    } else {
-      paginationRun = { pageCount: 0, startTs: 0 };
-    }
-    quietIncompleteNoStart = false;  // v1.13.1
-    lastCycleEndedHidden = false;    // v1.13.1
-    autoScrollStarted = false;
-    conversationOpenedAt = Date.now();
-    lastActiveAt = Date.now();
-    lastVf5ActivityAt = Date.now(); // v40: смена чата — активность
-    loggedActiveStatus = false;
-    // v20: блокируем автоскролл до первого валидного снимка нового чата
-    autoScrollBlocked = true;
-    if (autoScrollUnblockTimer) { clearTimeout(autoScrollUnblockTimer); autoScrollUnblockTimer = null; }
-    autoScrollUnblockTimer = setTimeout(function () {
-      if (autoScrollBlocked) {
-        autoScrollBlocked = false;
-        debugLog('log', '[gemini-intercept] таймаут автоскролл-блокировки → разблокирован (кешевый роутинг без сети?)');
-      }
-    }, 5000);
-    debugLog('log', '[gemini-intercept] смена чата → состояние перехватчика сброшено (convId=' + (currentConvId || '(не чат)') + ')');
-    try { window.dispatchEvent(new CustomEvent('ai-cm-conversation-changed')); } catch (e) { }
-  }
-
-  function checkConvChange() {
-    var newId = getConvId();
-    if (newId !== currentConvId) {
-      var oldId = currentConvId;
-      currentConvId = newId;
-      try { forceRestoreVisibility('conv-switch'); } catch (eVis70) { swallowSoft(eVis70, 'gemini:checkConvChange-visibility-restore'); } // v70: SPA-переход не оставляет скрытый контейнер
-      resetForNewConversation();
-      // v4z: инвалидация done-флага покинутого чата — при возврате лоадер обязан
-      // перезапуститься (DOM уничтожен, «already-done» переживать навигацию не должен)
-      try { delete loaderDoneMap[oldId]; } catch (e) { }
-      if (loaderRunningFor === oldId) { loaderRunningFor = null; notifyLoaderState(oldId, false); }
-      // v4z: SPA-переход на /app/<id> → автозапуск лоадера полной истории нового чата
-      try { maybeStartLoader(); } catch (e) { swallowSoft(e, 'gemini:checkConvChange-loader-start'); }
-      // v4z: фолбэк бейджа — если история за 3с не пришла (badge-recv после возврата
-      // отсутствует), форсируем существующий virtual-F5/activeRefresh
-      if (loaderBadgeTimer) { clearTimeout(loaderBadgeTimer); loaderBadgeTimer = null; }
-      loaderBadgeTimer = setTimeout(function () {
-        loaderBadgeTimer = null;
-        if (getConvId() !== newId || !newId) return;
-        if (baseSize() > 0) return;
-        debugLog('log', '[AI CM][Gemini][loader] fallback-refresh convId=' + newId);
-        try { activeRefresh('фолбэк бейджа после смены чата', false); } catch (e) { swallowSoft(e, 'gemini:checkConvChange-badge-refresh'); }
-      }, 3000);
-    }
-  }
-
-  try {
-    var origPush = history.pushState;
-    if (origPush) {
-      history.pushState = function () {
-        var r = origPush.apply(this, arguments);
-        try { checkConvChange(); } catch (e) { }
-        return r;
-      };
-    }
-    var origReplace = history.replaceState;
-    if (origReplace) {
-      history.replaceState = function () {
-        var r = origReplace.apply(this, arguments);
-        try { checkConvChange(); } catch (e) { }
-        return r;
-      };
-    }
-    window.addEventListener('popstate', function () { try { checkConvChange(); } catch (e) { } });
-    // LOW-4 (аудит перед релизом): passive:true — обработчик только ЗАПИСЫВАЕТ время
-    // скролла (scrollRecentUntil) и никогда не вызывает preventDefault, поэтому браузер
-    // не обязан ждать его завершения перед прокруткой (нет scroll-jank). capture:true
-    // сохранён: скролл контейнера ленты не всплывает до document — фаза захвата
-    // единственная точка, где событие здесь видно.
-    document.addEventListener('scroll', function () {
-      scrollRecentUntil = Date.now() + 2000;
-    }, { capture: true, passive: true });
-  } catch (e) { }
-  // =====================================================================
-
-  function baseSize() { return Object.keys(turnsMap).length; }
-  function sleep(ms) { return new Promise(function (r) { setTimeout(r, ms); }); }
-
-  // ===== v2.0 (Phase 3 step 13.3): ОРАКУЛ ПОЛНОТЫ (ВЫНЕСЕН В core/gemini-oracle.js) =====
-  // Здесь были отпечатки краёв базы (aiCmDiagHash6 / aiCmDiagTurnEdge / aiCmOrderedTurns)
-  // и регистрация window.__aiCmGeminiTurnsSnapshot. Отпечатки питают H9-гейт полноты
-  // (serverFirstHash / dbFirstHash), поэтому живут в модуле, а не в диагностике; снимок
-  // забирает объединённую базу через aiCmBaseExportInfo. Логика сюда НЕ возвращается.
-
-  // ---- фильтры мусора ----
-
-  // ---- фильтры мусора ----
-  function isIdLike(s) { return typeof s === 'string' && /^(c_|r_|rc_|fbb[0-9a-f]|[0-9a-f]{16})/.test(s); }
-  function isFileLike(s) { return typeof s === 'string' && /\.(pdf|png|jpe?g|gif|docx?|txt|webp|csv|xlsx?)(\b|$)/i.test(s); }
-  function isUrlLike(s) { return typeof s === 'string' && /^https?:\/\//i.test(s); }
-  function isTokenLike(s) { return typeof s === 'string' && /^\$?AVuib/.test(s); }
-  function isMimeLike(s) { return typeof s === 'string' && /^(image|application|video|audio)\//i.test(s); }
-  var UI_BLACKLIST = {
-    'DE': 1, 'ru': 1, 'mk': 1, 'generic': 1, 'personal_context': 1, 'google': 1,
-    'Ищу в интернете': 1, 'Персональный контекст': 1, 'Google Search': 1, 'true': 1, 'false': 1
-  };
-  function isJunk(s) {
-    if (typeof s !== 'string') return true;
-    if (s.length === 0) return true;
-    if (UI_BLACKLIST[s]) return true;
-    return isIdLike(s) || isFileLike(s) || isUrlLike(s) || isTokenLike(s) || isMimeLike(s);
-  }
-  function isThinking(s) {
-    if (typeof s !== 'string' || s.length < 30) return false;
-    var cyr = 0, lat = 0;
-    for (var i = 0; i < s.length; i++) {
-      var c = s.charCodeAt(i);
-      if (c >= 0x0400 && c <= 0x04FF) cyr++;
-      else if ((c >= 65 && c <= 90) || (c >= 97 && c <= 122)) lat++;
-    }
-    if (cyr > 0) return false;
-    if (lat < 30) return false;
-    return s.indexOf('**') !== -1;
-  }
-
-  // ================= приватный рентген id хода =================
-  // ===== v2.0 (Phase 3 step 12): firstRc+logIdmap перенесено в core/gemini-ingest.js =====
-  // ================================================================
-
-  // ---- v2.0: структурный сбор вложений Gemini (сигнатура из снятого payload) ----
-  // Узел: [null, type, name, imgCdn, null, token, null, [thumb, download, upload],
-  //        1, [sec, nanos], null, mime, ...], type: 1=image, 10=docx, 11=pdf.
-  // В отличие от старой эвристики НЕ требуем node[3] и префикс "$AVuibg":
-  // у документов node[3]=null, а opaque-токен теперь "$AfW07I…". MIME — главный
-  // признак; type держим справочно и как допуск для документов без MIME.
-  // Рекурсивно обходим дерево — не привязываемся к жёсткому пути.
-  function collectAttachmentUrls(v, out) {
-    if (typeof v === 'string') { if (v) out.push(v); return; }
-    if (!Array.isArray(v)) return;
-    for (var i = 0; i < v.length; i++) collectAttachmentUrls(v[i], out);
-  }
-  function collectAttachments(node, localSeen, items) {
-    if (!Array.isArray(node)) return;
-    var name = (typeof node[2] === 'string') ? node[2] : '';
-    var mime = (typeof node[11] === 'string') ? node[11] : '';
-    var type = (typeof node[1] === 'number') ? node[1] : 0;
-    var token = (typeof node[5] === 'string') ? node[5] : '';
-    var img = (typeof node[3] === 'string') ? node[3] : '';
-    // проверяем: является ли этот массив блоком вложения?
-    if (name && mime && /^(image|application|video|audio)\//.test(mime) &&
-      (type === 1 || type === 10 || type === 11) &&
-      (!token || /^\$?A[Vf]/.test(token))) {
-      var urls = [];
-      collectAttachmentUrls(node[7], urls);
-      var dl = '';
-      for (var u = 0; u < urls.length; u++) {
-        if (urls[u].indexOf('contribution.usercontent.google.com/download') !== -1) { dl = urls[u]; break; }
-      }
-      var seenKey = token || name;
-      if (!localSeen.has(seenKey)) {
-        localSeen.add(seenKey);
-        items.push({ name: name, mime: mime, type: type, token: token, img: img, dl: dl, urls: urls });
-      }
-      return; // блок вложения — лист, не идём глубже
-    }
-    // иначе рекурсивно обходим детей
-    for (var i = 0; i < node.length; i++) {
-      if (Array.isArray(node[i])) collectAttachments(node[i], localSeen, items);
-    }
-  }
-  // ===== v2.0 (Phase 3 step 12): ingestAttachments перенесено в core/gemini-ingest.js =====
-
-  // ---- рекурсивный сбор текста хода ----
-  function collectContent(node, out) {
-    if (typeof node === 'string') {
-      if (!isJunk(node) && !isThinking(node) && !isMimeLike(node)) out.push(node);
-      return;
-    }
-    if (!Array.isArray(node)) return;
-    for (var k = 0; k < node.length; k++) collectContent(node[k], out);
-  }
-  function structureMap(node, depth, out, counter) {
-    if (counter.n >= 40) return;
-    if (typeof node === 'string') {
-      var kind = isJunk(node) ? 'junk' : (isThinking(node) ? 'think' : 'TEXT');
-      out.push(depth + ':' + node.length + ':' + kind); counter.n++; return;
-    }
-    if (!Array.isArray(node)) return;
-    for (var i = 0; i < node.length; i++) structureMap(node[i], depth + 1, out, counter);
-  }
-  // ===== v2.0 (Phase 3 step 12): extract* перенесено в core/gemini-ingest.js =====
-
-  // Скелет непарсящейся страницы: рекурсивно до глубины 6.
-  // массив → {"arr": <len>, "items": [...]}; строка → "s<len>: <до 30 символов>";
-  // число/булевы/null — как есть. items ограничены 8 элементами для компактности.
-  function buildJsonSkeleton(node, depth) {
-    if (node === null || node === undefined) return null;
-    var t = typeof node;
-    if (t === 'string') return 's' + node.length + ': ' + node.slice(0, 30);
-    if (t === 'number' || t === 'boolean') return node;
-    if (Array.isArray(node)) {
-      var items = [];
-      if (depth < 6) {
-        var cap = Math.min(node.length, 8);
-        for (var i = 0; i < cap; i++) {
-          items.push(buildJsonSkeleton(node[i], depth + 1));
-        }
-      }
-      return { arr: node.length, items: items };
-    }
-    return null;
-  }
-
-  // ===== v2.0 (Phase 3 step 12): handleOuter перенесено в core/gemini-ingest.js =====
-
-  // ===== v2.0 (Phase 3 step 12): rontgenPagination перенесено в core/gemini-ingest.js =====
-  // ===== v2.0 (Phase 3 step 10): кластер пагинации вынесен в core/pagination/pagination.js =====
-  // Здесь были extractCursor/classifyOpaque(+Wide)/findCursors/edges8/
-  // refreshMinOrderTracking (core:1461-1570), paginateLoop (2612-2992), finishQuiet
-  // (2993-3035), runCompletenessProbe (3037-3196), runCompletenessWatchdog
-  // (3198-3275) и finishWatchdogDecision (3277-3310). Модуль подключён в
-  // core/background.js ПЕРЕД этим файлом, связка (__bind + алиасы) — в блоке выше
-  // (сразу после блока core/gemini-sse.js). Логика сюда НЕ возвращается: правки
-  // пагинации — в модуле.
-
-  // ===== v2.0 (Phase 3 step 6): кластер парсеров кадра вынесен в core/gemini-parse.js =====
-  // Здесь были parseByBytes/parseByLines/parseBatchExecute и tolerant-salvage обрезанного кадра
-  // (isTurnLikeSpan/noteJsonChild/closeTruncatedJson/unescapeJsonLiteralPrefix/
-  // extractTruncatedInner/handleSalvagedOuter/salvagePartialFrame). Модуль подключён в
-  // core/background.js ПЕРЕД этим файлом, связка (__bind + алиасы) — в блоке выше (сразу после
-  // блока core/gemini-rpc.js). Логика сюда НЕ возвращается: правки парсеров — в модуле.
-
-  // ================= v4y: ЛОАДЕР ПОЛНОЙ ИСТОРИИ (ВЫНЕСЕН В gemini-loader-scroll.js) =================
-  // Тело кластера — баннер-описание, константы окна скролла и капа ретраев, пороги
-  // вовлечения/скрытия/паузы, loadFullHistoryInvisibly со всеми вложенными помощниками,
-  // ожидание сигнала «старшая история», автозапуск по открытию чата, слушатель возврата
-  // видимости и консольный хэндл ручного запуска — живёт в модуле, подключение ниже.
-  // Логика сюда НЕ возвращается: любые правки лоадера делаются в core/gemini-loader-scroll.js.
-  // Ниже остаётся только сводное состояние прогона (loaderState и т.д.): его читают и пишут
-  // само ядро и пагинация, поэтому модуль получает его живыми геттерами/сеттерами.
-  // v67: сводное состояние текущего/последнего прогона лоадера (нужно snapshot-at-fired;
-  // лоадер одиночный — loaderRunningFor, поэтому мутируем один модульный объект).
-  var loaderState = {
-    scrollEngaged: false, // скрытый скролл вовлечён (hide-applied ИЛИ рост scrollH ИЛИ смена scrollTop)
-    hideApplied: false,   // скроллер был спрятан в этом прогоне
-    topReached: false,    // v65/v66: физический верх (scrollTop<=8) при вовлечённом скролле
-    startH: 0,            // scrollH на старте прогона
-    maxHSeen: 0,          // максимум scrollH за прогон
-    prevTopRead: -1       // предыдущее чтение scrollTop (детект смены)
-  };
-  var lastLoaderDoneReason = ''; // v78: done-reason последнего прогона лоадера — гейт stable-stop оракула
-  var collapseRetries = 0; // v1.14.2 (COLLAPSE-GUARD): бюджет перезапусков лоадера при коллапсе скроллера (макс 2); сброс при смене convId и при base>=floor
-  var loaderRetryUsedMap = {}; // v66: convId → true — единственный повторный прогон лоадера уже израсходован
-
-  // ================= v75/v80: видимость БЕЗ скрытия DOM чата (фикс O1) =================
-  // Грубое скрытие контейнера (opacity/display/visibility) ломало виртуализацию Gemini.
-  // Прозрачный оверлей v75 оставлял пользователя свидетелем страховочного скролла:
-  // чисто-белый (opacity=0 скроллера в v78-fallback) и «начало чата» (unhide до возврата
-  // позиции). v80 (стандарт v1.14.0): НЕПРОЗРАЧНЫЙ overlay на body под тему сервиса —
-  // фон + спиннер + подпись «Загрузка истории…», класс ai-cm-*. Корневые элементы чата
-  // НЕ трогаются вовсе — виртуализация продолжает рендерить старшие окна; скроллер не
-  // скрывается. Снятие: после loader-stop + восстановления позиции + двух rAF; безусловно
-  // — на visibilitychange/pagehide/conv-switch. safety-timeout не нужен — скрывать нечего.
-  var aiCmScrollOverlay = null;
-  var aiCmOverlaySeq = 0;        // v80: поколение оверлея — seq-гвард от чужого снятия
-  var aiCmRerunOverlayTimer = null; // v80: разоружение pre-applied оверлея, если ре-ран не стартовал
-  // ===== v2.0 (Phase 3 step 13.1): ОВЕРЛЕЙ (ВЫНЕСЕН В core/gemini-overlay.js) =====
-  // Тела кластера — определение хоста, палитра под тему сервиса, наблюдатель темы,
-  // постановка/снятие оверлея, страховка видимости и слушатели pagehide/visibilitychange —
-  // живут в модуле, подключение ниже. Логика сюда НЕ возвращается: правки оверлея
-  // делаются в core/gemini-overlay.js.
-  // Состояние (aiCmScrollOverlay/aiCmOverlaySeq/aiCmRerunOverlayTimer) остаётся ЗДЕСЬ:
-  // его читают и пишут пагинация, лоадер и скрытый скролл, поэтому модуль получает два
-  // нужных ему имени ЖИВЫМИ геттерами/сеттерами, а не копиями значений. Третье имя
-  // (aiCmRerunOverlayTimer) модулю не нужно вовсе — им распоряжается пагинация.
-  var aiCmGeminiOverlay = (typeof window !== 'undefined' && window.AiCmGeminiOverlay) || null;
-
-  // Форвардеры — ИМЕННО function declaration: объявления хойстятся, поэтому все прежние
-  // вызовы aiCmSetScrollOverlay/forceRestoreVisibility в ядре и в чужих __bind-блоках
-  // (пагинация, лоадер, скрытый скролл) не тронуты — к моменту любого из них имя уже
-  // существует. Без модуля оба возвращают undefined и ни один вызов не бросает.
-  function aiCmSetScrollOverlay(on, reason, expectSeq) {
-    return aiCmGeminiOverlay ? aiCmGeminiOverlay.aiCmSetScrollOverlay(on, reason, expectSeq) : undefined;
-  }
-  function forceRestoreVisibility(reason) {
-    return aiCmGeminiOverlay ? aiCmGeminiOverlay.forceRestoreVisibility(reason) : undefined;
+  if (aiCmGeminiSpaLifecycle) {
+    aiCmGeminiSpaLifecycle.__bind({
+      // fn: функции ядра, которые зовут тела модуля — передаются значением (хойстятся или
+      // дозаполнены выше: maybeStartLoader — поздний алиас лоадера, его связка стоит выше).
+      activeRefresh: activeRefresh,
+      baseSize: baseSize,
+      forceRestoreVisibility: forceRestoreVisibility,
+      getConvId: getConvId,
+      maybeStartLoader: maybeStartLoader,
+      notifyLoaderState: notifyLoaderState,
+      resetForNewConversation: resetForNewConversation,
+      // ro: тело только удаляет ключ — мутация по ссылке видна ядру, сеттер не нужен.
+      get loaderDoneMap() { return loaderDoneMap; },
+      // rw: живое состояние, которое тела ПЕРЕЗАПИСЫВАЮТ (get + set).
+      get currentConvId() { return currentConvId; },
+      set currentConvId(v) { currentConvId = v; },
+      get loaderRunningFor() { return loaderRunningFor; },
+      set loaderRunningFor(v) { loaderRunningFor = v; },
+      get scrollRecentUntil() { return scrollRecentUntil; },
+      set scrollRecentUntil(v) { scrollRecentUntil = v; }
+    });
+  } else {
+    debugLog('log', '[gemini-intercept] core/gemini-spa-lifecycle.js не подключён — ' +
+      'SPA-смена чата не сбрасывает состояние и не перезапускает лоадер (проверьте регистрацию content script)');
   }
 
   if (aiCmGeminiOverlay) {
@@ -1454,115 +1007,38 @@
       set aiCmOverlaySeq(v) { aiCmOverlaySeq = v; }
     });
   } else {
-    // Модуль не подключён (у уже установленного расширения Chrome остался прежний
-    // registration с прежним id: MV3 не перечитывает js[] под существующим id).
-    // Деградация мягкая: оверлея нет, но ядро, лоадер и пагинация работают как обычно.
     debugLog('log', '[gemini-intercept] core/gemini-overlay.js не подключён — оверлей загрузки истории недоступен');
   }
 
-
-
-
-
-
-
-
-
-  function activeRefresh(reason, rebuild) {
-    if (activeDisabled || activeBusy) return;
-    var convId = getConvId();
-    // v59: тег запроса на момент отправки — гард при обработке ответа
-    var reqTagVf5 = captureReqTag();
-    if (!convId || !lastAtEncoded || !lastBaseUrl || !lastHeaders) {
-      if (!loggedActiveStatus) { loggedActiveStatus = true; debugLog('log', '[gemini-virtual-f5] активный запрос отложен: нет convId/at/url/заголовков пока'); }
-      return;
-    }
-    activeBusy = true;
-    var headers = {};
-    for (var k in lastHeaders) headers[k] = lastHeaders[k];
-    originalFetch(buildActiveUrl(), {
-      method: 'POST',
-      headers: headers,
-      body: buildActiveBody(),
-      credentials: 'include'
-    })
-      .then(function (resp) {
-        if (!loggedActiveStatus) {
-          loggedActiveStatus = true;
-          debugLog('log', '[gemini-virtual-f5] первый активный запрос: статус ' + (resp ? resp.status : 'none') + ' (convId=' + convId + ', ' + reason + ')');
-        }
-        if (!resp || !resp.ok) {
-          activeDisabled = true;
-          debugLog('log', '[gemini-virtual-f5] не прошёл (статус ' + (resp ? resp.status : 'none') +
-            ') → остаёмся на пассиве+DOM');
-          return null;
-        }
-        return resp.text();
-      })
-      .then(function (txt) {
-        if (!txt) return;
-        // v59: ответ vf5, уходивший для старого чата (SPA-переход до прибытия), не ингестируем
-        if (isStaleReqTag(reqTagVf5, 'vf5')) return;
-        aiCmIngestFwd(txt, { emitOnlyIfAdded: true, fromVirtualF5: true, rebuild: rebuild });
-      })
-      .catch(function (err) {
-        if (!loggedActiveStatus) loggedActiveStatus = true;
-        activeDisabled = true;
-        debugLog('log', '[gemini-virtual-f5] ошибка активного запроса: ' + err + ' → остаёмся на пассиве+DOM');
-      })
-      .finally(function () { activeBusy = false; });
+  if (aiCmGeminiActiveRefresh) {
+    aiCmGeminiActiveRefresh.__bind({
+      // fn (8): функции и значения ядра — декларации хойстятся.
+      getConvId: getConvId,
+      captureReqTag: captureReqTag,
+      isStaleReqTag: isStaleReqTag,
+      buildActiveUrl: buildActiveUrl,
+      buildActiveBody: buildActiveBody,
+      ensureActiveMeta: ensureActiveMeta,
+      originalFetch: originalFetch,
+      aiCmIngestFwd: aiCmIngestFwd,
+      debugLog: debugLog,
+      // rw (3): живое состояние — get + set, иначе запись модуля молча теряется.
+      get activeDisabled() { return activeDisabled; },
+      set activeDisabled(v) { activeDisabled = v; },
+      get activeBusy() { return activeBusy; },
+      set activeBusy(v) { activeBusy = v; },
+      get loggedActiveStatus() { return loggedActiveStatus; },
+      set loggedActiveStatus(v) { loggedActiveStatus = v; },
+      // ro (3): захват сайтметы переприсваивает эти имена — сеттера нет.
+      get lastAtEncoded() { return lastAtEncoded; },
+      get lastBaseUrl() { return lastBaseUrl; },
+      get lastHeaders() { return lastHeaders; }
+    });
+  } else {
+    // Модуль не подключён (старый registration под прежним id: MV3 не перечитывает js[]).
+    // Деградация мягкая: дозапрос отложен навсегда (пассив+DOM), эмит без дедупа.
+    debugLog('log', '[gemini-intercept] core/gemini-active-refresh.js не подключён — активный vf5-дозапрос недоступен');
   }
-
-  // v40: обёртка над чистой логикой shouldPollVf5 (utils/gemini-intercept-logic.js).
-  // Не планировать следующий vf5, когда история полная (baseComplete) и тихая пагинация
-  // дошла до начала (reachedStart), а активности не было последние 60с.
-  // ===== v2.0 (Phase 3 step 12): shouldPollVf5 перенесено в core/gemini-ingest.js =====
-
-  // ===== v2.0 (Phase 3 step 12): startRefreshObserver перенесено в core/gemini-ingest.js =====
-
-  // v1.5.2: строгий дедуп финального массива сообщений БЕЗ thinking-эвристик.
-  // isThinkingAssistant/stripLeadingThinking уже применены в parser только к
-  // fallback-пути (collectTurnText) — канонический ответ здесь НЕ трогаем, чтобы не
-  // удалить английский ответ, начинающийся с "I'm …".
-  function sanitizeMessagesForEmit(messages) {
-    if (typeof window !== 'undefined' && window.GeminiInterceptLogic && window.GeminiInterceptLogic.sanitizeFinalMessages) {
-      return window.GeminiInterceptLogic.sanitizeFinalMessages(messages, {
-        isThinkingAssistant: function () { return false; },
-        stripLeadingThinking: function (s) { return s; }
-      });
-    }
-    return messages;
-  }
-
-  // ================= единый эмит снимка базы =================
-  // ===== v2.0 (Phase 3 step 13.2): АРХИВ (ВЫНЕСЕН В core/gemini-archive.js) =====
-  // Тела кластера — восемь функций первого яруса полноты (архив, оракул
-  // archive-complete, пол архива, сводка объединённой базы) и три слушателя
-  // (ai-cm-restored-history, ai-cm-archive-restore, ai-cm-cache-refresh) — живут в
-  // модуле, подключение ниже. Логика сюда НЕ возвращается: правки архива делаются
-  // в core/gemini-archive.js.
-  // Состояние (turnsMap/archiveTierByConv/archiveMergedMap/cacheRestoredMap/
-  // loaderDoneMap/loaderRunningFor/parserVersion/quietActive и три вердикта полноты)
-  // остаётся ЗДЕСЬ: его читают и пишут ingest, лоадер, пагинация и сброс при смене
-  // чата, поэтому модуль получает нужные ему имена ЖИВЫМИ геттерами/сеттерами, а не
-  // копиями значений. sanitizeMessagesForEmit тоже остаётся: им пользуется ingest.
-  // Блок стоит НИЖЕ строки 782 намеренно: emitBaseSnapshot, mergeRestoredTurns и
-  // refreshMinOrderTracking — ПОЗДНИЕ алиасы (`var ... = null`), их дозаполняют блоки
-  // ingest (770-771) и пагинации (494); выше в модуль уехали бы null.
-  var aiCmGeminiArchive = (typeof window !== 'undefined' && window.AiCmGeminiArchive) || null;
-
-  // Форвардеры — ИМЕННО function declaration: объявления хойстятся, поэтому все
-  // прежние вызовы из ядра (stableFloorConfirm 881-885, notifyLoaderState 1010,
-  // self-heal 1076-1111, снапшот turns 1416) и из чужих __bind-блоков (пагинация 430,
-  // лоадер 544-547) не тронуты — к моменту любого из них имя уже существует.
-  // Без модуля деградация безмолвная: aiCmArchiveFor → null, aiCmArchiveLiveProven →
-  // true (прежние гейты), aiCmLiveTurnCount → baseSize(), остальные → undefined/null.
-  // Ни один вызов не бросает.
-  function aiCmArchiveFor(convId) { return aiCmGeminiArchive ? aiCmGeminiArchive.aiCmArchiveFor(convId) : null; }
-  function aiCmArchiveLiveProven(convId) { return aiCmGeminiArchive ? aiCmGeminiArchive.aiCmArchiveLiveProven(convId) : true; }
-  function aiCmLiveTurnCount(arch) { return aiCmGeminiArchive ? aiCmGeminiArchive.aiCmLiveTurnCount(arch) : baseSize(); }
-  function aiCmArchiveTierApply() { return aiCmGeminiArchive ? aiCmGeminiArchive.aiCmArchiveTierApply() : undefined; }
-  function aiCmBaseExportInfo() { return aiCmGeminiArchive ? aiCmGeminiArchive.aiCmBaseExportInfo() : null; }
 
   if (aiCmGeminiArchive) {
     aiCmGeminiArchive.__bind({
@@ -1597,25 +1073,9 @@
       set tapeWasUsedInThisColdStart(v) { tapeWasUsedInThisColdStart = v; }
     });
   } else {
-    // Модуль не подключён (у уже установленного расширения Chrome остался прежний
-    // registration с прежним id: MV3 не перечитывает js[] под существующим id).
-    // Деградация мягкая: архивного яруса нет, база собирается живыми путями
-    // (vf5/пагинация/лоадер), гейты полноты работают как до T1.
     debugLog('log', '[gemini-intercept] core/gemini-archive.js не подключён — архивный ярус недоступен');
   }
-  // ===== v2.0 (Phase 3 step 13.3): ОРАКУЛ ПОЛНОТЫ (ВЫНЕСЕН В core/gemini-oracle.js) =====
-  // Тела оракула — stableFloorConfirm/noteBaseCountChange (floor-confirmed + debounce),
-  // notifyLoaderState со вложенным stableCheck74 (loader-stable-stop, O-48 parse-fail,
-  // clean-end, самоунижение пола), отпечатки aiCmDiagHash6/aiCmDiagTurnEdge/aiCmOrderedTurns
-  // и мост ai-cm-turns-snap-request — живут в модуле, подключение ниже.
-  // Состав объекта связи — tools/oracle-bind-contract.js: 10 функций значением, 10 имён
-  // с геттером и сеттером (оракул переприсваивает вердикты полноты и таймер debounce),
-  // 12 только на чтение (в том числе lastHnvPageError и lastBaseTextLen: их typeof-гарды
-  // в stableCheck74 обязаны видеть живое значение, иначе pageError/provenLen деградируют).
-  // Форвардеры и var aiCmGeminiOracle объявлены ВЫШЕ (строка ~866) — до первого вызова
-  // notifyLoaderState из checkConvChange, поэтому здесь остаётся только связка.
-  // Блок стоит НИЖЕ строки 782 намеренно: emitBaseSnapshot — ПОЗДНИЙ алиас
-  // (`var ... = null`), его дозаполняет блок ingest (770-771); выше в модуль уехал бы null.
+
   if (aiCmGeminiOracle) {
     aiCmGeminiOracle.__bind({
       // fn (10): функции ядра — передаются значением (декларации хойстятся).
@@ -1670,31 +1130,19 @@
       get lastBaseTextLen() { return lastBaseTextLen; }
     });
   } else {
-    // Модуль не подключён (у уже установленного расширения Chrome остался прежний
-    // registration с прежним id: MV3 не перечитывает js[] под существующим id).
-    // Деградация мягкая: оракул полноты молчит (floor-confirmed и loader-stable-stop не
-    // взводятся, снапшот ходов пуст), база собирается живыми путями, но полнота
-    // подтверждается только ветками ingest/пагинации.
     debugLog('log', '[gemini-intercept] core/gemini-oracle.js не подключён — оракул полноты недоступен');
   }
 
-  // ===== v2.0 (Phase 3 step 12): emitBaseSnapshot перенесено в core/gemini-ingest.js =====
+  if (aiCmGeminiDiagDump) {
+    aiCmGeminiDiagDump.__bind({
+      get turnsMap() { return turnsMap; },
+      get lastOrderedIds() { return lastOrderedIds; },
+      get lastFailedSkeleton() { return lastFailedSkeleton; }
+    });
+  } else {
+    debugLog('log', '[gemini-intercept] core/gemini-diag-dump.js не подключён — дамп диагностики недоступен');
+  }
 
-  // v52: stream-alias — при поступлении снапшота (passive/vf5) стримовские записи с временным
-  // rc_*-id (pageMode='stream') замещаются снапшотными r_*-id того же turnId+role (FIFO по order).
-  // ===== v2.0 (Phase 3 step 12): applyStreamAliases перенесено в core/gemini-ingest.js =====
-
-  // ================= ingest =================
-  // ===== v2.0 (Phase 3 step 12): ingest перенесено в core/gemini-ingest.js =====
-
-  // ===== v2.0 (Phase 3 step 9): SSE-кластер (перехват сети) вынесен в core/gemini-sse.js =====
-  // Здесь были подмена window.fetch (batchexecute: rememberSiteMeta на запросе, гард stale-conv
-  // по convId/эпохе на ответе, stream-ingest, DIAG_TOKENS-скан, тихий catch) и подмена
-  // OriginalXHR.prototype.open/setRequestHeader/send (тот же набор ветвей). Модуль подключён
-  // ПЕРЕД этим файлом, связка (__bind + алиас) — в блоке выше, сразу после блока
-  // core/gemini-parse.js. Вызов ниже сохраняет прежнее МЕСТО установки врапперов, поэтому и
-  // момент установки, и порядок патчей относительно остальных слушателей ядра не менялись.
-  // Логика сюда НЕ возвращается: правки перехвата сети — в модуле.
   installNetworkHooks();
 
   // ===== v2.0 (Phase 3 step 13.2): АРХИВ (ВЫНЕСЕН В core/gemini-archive.js) =====
@@ -1708,44 +1156,7 @@
   // v4x: при чтении ленты повторно применяем sanitizeFinalMessages к каждому ходу.
   // ===== v2.0 (Phase 3 step 12): sanitizeRestoredTurn перенесено в core/gemini-ingest.js =====
 
-  // ===== v2.0 (Phase 3 step 12): mergeRestoredTurns перенесено в core/gemini-ingest.js =====
-
-  // ================= ДАМП ДИАГНОСТИКИ =================
-  // content.js (ISOLATED-мир) диспатчит 'ai-cm-diag-request'; перехватчик (MAIN-мир)
-  // отвечает 'ai-cm-diag-response' с полным состоянием порядка/логов.
-  try {
-    window.addEventListener('ai-cm-diag-request', function () {
-      try {
-        var turnDump = [];
-        var mapKeys = Object.keys(turnsMap);
-        for (var di = 0; di < mapKeys.length; di++) {
-          var dk = mapKeys[di];
-          var dRec = turnsMap[dk];
-          turnDump.push({
-            id: dk,
-            order: dRec.order,
-            pageMode: dRec.pageMode || '',
-            r1: dRec.r1 || null,
-            role: dRec.role,
-            preview: String(dRec.text || '').slice(0, 60).replace(/\s+/g, ' ')
-          });
-        }
-        var orderedPreviews = [];
-        for (var op = 0; op < lastOrderedIds.length; op++) {
-          var oid = lastOrderedIds[op];
-          var oRec = turnsMap[oid];
-          orderedPreviews.push((oRec ? (oRec.role + '|') : '?|') + (oRec ? String(oRec.text || '').slice(0, 60).replace(/\s+/g, ' ') : oid));
-        }
-        var response = {
-          logsIntercept: (typeof __aiCmGetLogRing === 'function') ? __aiCmGetLogRing() : [],
-          turns: turnDump,
-          orderedPreviews: orderedPreviews,
-          failedPageSkeleton: lastFailedSkeleton || null
-        };
-        window.dispatchEvent(new CustomEvent('ai-cm-diag-response', { detail: response }));
-      } catch (e) { }
-    });
-  } catch (e) { }
+  var aiCmGeminiDiagDump = (typeof window !== 'undefined' && window.AiCmGeminiDiagDump) || null;
 
   // ===== v2.0 (Phase 3 step 13.3): ОРАКУЛ ПОЛНОТЫ (ВЫНЕСЕН В core/gemini-oracle.js) =====
   // Здесь был слушатель ai-cm-turns-snap-request (мост дампов экспорта в ISOLATED-мир).
@@ -1753,9 +1164,9 @@
   // игнорируется с внятным логом, а не бросает ReferenceError.
   // Логика сюда НЕ возвращается: правки моста — в модуле.
 
-  // v4y: холодное открытие (F5 на /app/<id>) → автозапуск лоадера полной истории.
-  // Скроллер может появиться позже — poll внутри loadFullHistoryInvisibly до 10с.
-  try { setTimeout(function () { maybeStartLoader(); }, 1000); } catch (e) { }
+  try { setTimeout(function () { maybeStartLoader(); }, 1000); } catch (e) { /* ignore */ }
 
   debugLog('log', '[gemini-intercept] перехватчик Gemini v28 установлен (структурный сбор вложений v23 + фикс курсора + сброс при смене чата + тихая пагинация из vf5 + гард пассивки по convId (fetch Request-объекты тоже) + защита автоскролла + virtual-f5 + historyComplete в emit + подавление чужих unhandled fetch + пересборка ветки при realtime-vf5 + пол (floor) через localStorage + диагностика opaque-кандидатов + сохранение/восстановление ленты через content.js)');
+  } // закрывает with (aiCmGeminiState)
+
 })();
