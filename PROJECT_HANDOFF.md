@@ -1,7 +1,7 @@
 # PROJECT_HANDOFF — Google-AI-Monitor
 
 Базовая версия документа для продолжения работы в будущих сессиях.
-Дата фиксации: 2026-11-05 · Версия: 1.0.0 · **Статус: упаковка проверена живьём, MSI собран; паритет бейджа с браузером восстановлен**.
+Дата фиксации: 2026-11-24 · Версия: 1.1.0 · **Статус: расширение 2.2.0 встроено, бандл и MSI пересобраны**.
 
 ## 1. Что это
 
@@ -30,7 +30,7 @@ ESLint установлен только для CI/локальной прове
 google-ai-desktop-app/
 ├─ build-pake-bundle.js              # Google-сборщик бандла + инлайн настроек
 ├─ ai-context-monitor/               # КОПИЯ dist оригинального расширения
-│  ├─ manifest.json                  # версия 2.0.38 — источник истины по версии
+│  ├─ manifest.json                  # версия 2.2.0 — источник истины по версии
 │  ├─ core/google-search-intercept.js
 │  ├─ utils/google-search-folwr-parser.js
 │  ├─ utils/intercept-common.js
@@ -127,7 +127,7 @@ node --check .\ai-context-monitor\pake-bundle.google.js
 pake "https://www.google.com/search?udm=50" `
   --name "Google-AI-Monitor" `
   --identifier com.shtakan.googleaimonitor `
-  --app-version 1.0.0 `
+  --app-version 1.1.0 `
   --icon .\icons\img.png `
   --inject .\ai-context-monitor\pake-bundle.google.js
 ```
@@ -142,13 +142,17 @@ pake "https://www.google.com/search?udm=50" `
 
 ## 5. Статус
 
-**Упаковка 1.0.0.**
+**Упаковка 1.1.0.**
 
-- Встроенное расширение: **2.0.38**.
-- Google-бандл: `ai-context-monitor/pake-bundle.google.js` (~0.98 МБ), `node --check` — OK.
-- `scripts/check-version-sync.mjs` — OK.
+- Встроенное расширение: **2.2.0**.
+- Google-бандл: `ai-context-monitor/pake-bundle.google.js` (~0.59 МБ), `node --check` — OK.
+- `npm run check:version` — 10 проверок; `npm run check:bundle` — OK.
 - `npx eslint .` — 0 ошибок (2 предупреждения в upstream-файлах расширения).
-- MSI: `Google-AI-Monitor.msi` (4.21 MiB, собирается Pake).
+- MSI: `Google-AI-Monitor.msi` (собирается Pake с `--app-version 1.1.0`).
+
+Обновление 1.1.0 (2026-11-24): расширение 2.0.38 → 2.2.0; в 2.2.0
+`utils/intercept-common.js` встроен в `core/google-search-intercept.js`,
+поэтому `MAIN_WORLD_FILES` и проверки порядка обновлены. MSI пересобран.
 
 Паритет бейджа (2026-11-05): на треде из 12 ходов упакованное приложение показывало
 5.0% / 6462 токена (`netBaseMsgs=0`), а браузер — 8.4% / 10733 (`netBaseMsgs=24`).
@@ -161,14 +165,14 @@ pake "https://www.google.com/search?udm=50" `
 
 - порядок Google-модулей;
 - отсутствие DeepSeek-блока `pake-think-collapse`;
-- наличие экспортов `window.parseGoogleFolwrOpen`, `window.aiCmCommon`;
+- наличие экспортов `window.parseGoogleFolwrOpen`, `window.GoogleFolwrUtils`;
 - синтаксис итогового бандла.
 
 Проверено живьём (WebView2 + CDP):
 
 - запуск приложения и доступность AI Mode (`udm=50`), ответ на запрос;
 - бейдж показывает `0.0%` и считает токены (например, 56);
-- `chrome.runtime.getManifest().version` = `2.0.38`, `parseGoogleFolwrOpen` = function,
+- `chrome.runtime.getManifest().version` = `2.2.0`, `parseGoogleFolwrOpen` = function,
   `__aiCmGoogleSearchInterceptInstalled` = true;
 - панель настроек: статистика (Google Search AI / Gemini (Search AI) / токены / лимит),
   hint «Готово к экспорту», кнопки экспорта активны;

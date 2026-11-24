@@ -3,6 +3,27 @@
 Все заметные изменения проекта. Формат — [Keep a Changelog](https://keepachangelog.com/ru/1.1.0/),
 версионирование — [Semantic Versioning](https://semver.org/lang/ru/).
 
+## [1.1.0] - 2026-11-24
+
+Обновление поставки встроенного расширения AI Context Monitor (**2.0.38 → 2.2.0**):
+единая модель сообщений, LimitModel (окно/порог/лимит аккаунта), токенизатор v3,
+фиксы ChatGPT/Gemini/Qwen/GSA, надёжный ручной экспорт; `gpt-6-mini` закрыт как
+not-separable.
+
+### Изменено
+
+- Встроенное расширение: 2.0.38 → 2.2.0.
+- `pake-bundle.google.js` пересобран из 2.2.0. В 2.2.0 `utils/intercept-common.js`
+  встроен в `core/google-search-intercept.js`, поэтому список `MAIN_WORLD_FILES`
+  обновлён, а проверки порядка подстроены под минифицированный intercept.
+- MSI пересобран с `--app-version 1.1.0`.
+
+### Проверено
+
+- `npm run check:version` — 10 проверок, app 1.1.0 / ext 2.2.0.
+- `npm run check:bundle` — синтаксис и порядок модулей OK.
+- `npm run lint` — без новых ошибок.
+
 ## [1.0.0] - 2026-11-05
 
 Первая упаковка Google Search AI Mode.
