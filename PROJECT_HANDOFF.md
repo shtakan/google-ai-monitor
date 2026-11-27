@@ -1,7 +1,7 @@
 # PROJECT_HANDOFF — Google-AI-Monitor
 
 Базовая версия документа для продолжения работы в будущих сессиях.
-Дата фиксации: 2026-11-24 · Версия: 1.1.0 · **Статус: расширение 2.2.0 встроено, бандл и MSI пересобраны**.
+Дата фиксации: 2026-11-27 · Версия: 1.2.0 · **Статус: расширение 2.4.0 встроено, бандл и MSI пересобраны**.
 
 ## 1. Что это
 
@@ -30,7 +30,7 @@ ESLint установлен только для CI/локальной прове
 google-ai-desktop-app/
 ├─ build-pake-bundle.js              # Google-сборщик бандла + инлайн настроек
 ├─ ai-context-monitor/               # КОПИЯ dist оригинального расширения
-│  ├─ manifest.json                  # версия 2.2.0 — источник истины по версии
+│  ├─ manifest.json                  # версия 2.4.0 — источник истины по версии
 │  ├─ core/google-search-intercept.js
 │  ├─ utils/google-search-folwr-parser.js
 │  ├─ utils/intercept-common.js
@@ -127,7 +127,7 @@ node --check .\ai-context-monitor\pake-bundle.google.js
 pake "https://www.google.com/search?udm=50" `
   --name "Google-AI-Monitor" `
   --identifier com.shtakan.googleaimonitor `
-  --app-version 1.1.0 `
+  --app-version 1.2.0 `
   --icon .\icons\img.png `
   --inject .\ai-context-monitor\pake-bundle.google.js
 ```
@@ -142,13 +142,13 @@ pake "https://www.google.com/search?udm=50" `
 
 ## 5. Статус
 
-**Упаковка 1.1.0.**
+**Упаковка 1.2.0.**
 
-- Встроенное расширение: **2.2.0**.
+- Встроенное расширение: **2.4.0**.
 - Google-бандл: `ai-context-monitor/pake-bundle.google.js` (~0.59 МБ), `node --check` — OK.
 - `npm run check:version` — 10 проверок; `npm run check:bundle` — OK.
 - `npx eslint .` — 0 ошибок (2 предупреждения в upstream-файлах расширения).
-- MSI: `Google-AI-Monitor.msi` (собирается Pake с `--app-version 1.1.0`).
+- MSI: `Google-AI-Monitor.msi` (собирается Pake с `--app-version 1.2.0`).
 
 Обновление 1.1.0 (2026-11-24): расширение 2.0.38 → 2.2.0; в 2.2.0
 `utils/intercept-common.js` встроен в `core/google-search-intercept.js`,
