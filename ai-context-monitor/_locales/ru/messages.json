@@ -68,6 +68,30 @@
   "content_tooltip_window": {
     "message": "Окно модели: $1"
   },
+  "content_tooltip_dialog": {
+    "message": "Переписка: $1 ток. ($2 % окна)"
+  },
+  "content_tooltip_provider_input": {
+    "message": "В модель ушло: $1 ($2 % окна, по SSE)"
+  },
+  "content_tooltip_provider_unknown": {
+    "message": "В модель ушло: — (появится после ответа модели)"
+  },
+  "content_tooltip_history_loading": {
+    "message": "Загрузка полной истории…"
+  },
+  "content_tooltip_history_loading_count": {
+    "message": "Получено сообщений: $1"
+  },
+  "content_tooltip_history_partial": {
+    "message": "История ещё загружается: частичная оценка ($1 сообщений)"
+  },
+  "content_tooltip_archive": {
+    "message": "Архив с веб-панелями: $1 ($2 % окна)"
+  },
+  "content_tooltip_compaction": {
+    "message": "Qwen сжал переписку в $1 раз: модель получила $2 % объёма"
+  },
   "content_tooltip_saturated": {
     "message": "Контекст заполнен платформой"
   },
@@ -280,6 +304,15 @@
   },
   "options_export_hidden_hint": {
     "message": "Выключено: в файл попадают только вопросы и ответы, без размышлений и инъекций соседних расширений (DeepSeek++, Better DeepSeek). Включено: размышления и инъекции попадают в экспорт."
+  },
+  "options_live_tail_label": {
+    "message": "Восстанавливать последний ответ после перезагрузки (Qwen)"
+  },
+  "options_live_tail_title": {
+    "message": "Локальный журнал последнего live-ответа Qwen; по умолчанию включён"
+  },
+  "options_live_tail_hint": {
+    "message": "Хранит только последний завершённый ответ Qwen в chrome.storage.local (TTL 24 ч, до 256 КБ, без URL и вложений). Выключено — журнал не пишется и не читается, сохранённые записи удаляются."
   },
   "options_archive_legend": {
     "message": "Архивы (первый ярус истории)"

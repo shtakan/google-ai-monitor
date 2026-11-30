@@ -68,6 +68,30 @@
   "content_tooltip_window": {
     "message": "Model window: $1"
   },
+  "content_tooltip_dialog": {
+    "message": "Conversation: $1 tokens ($2% of window)"
+  },
+  "content_tooltip_provider_input": {
+    "message": "Sent to model: $1 ($2% of window, via SSE)"
+  },
+  "content_tooltip_provider_unknown": {
+    "message": "Sent to model: — (appears after a model reply)"
+  },
+  "content_tooltip_history_loading": {
+    "message": "Loading full history…"
+  },
+  "content_tooltip_history_loading_count": {
+    "message": "Messages received: $1"
+  },
+  "content_tooltip_history_partial": {
+    "message": "History is still loading: partial estimate ($1 messages)"
+  },
+  "content_tooltip_archive": {
+    "message": "Archive incl. web panels: $1 ($2% of window)"
+  },
+  "content_tooltip_compaction": {
+    "message": "Qwen compressed the conversation $1x: the model received $2% of its volume"
+  },
   "content_tooltip_saturated": {
     "message": "Context full (platform signal)"
   },
@@ -280,6 +304,15 @@
   },
   "options_export_hidden_hint": {
     "message": "Off: only questions and answers go into the file, without reasoning or injections of neighboring extensions (DeepSeek++, Better DeepSeek). On: reasoning and injections go into the export."
+  },
+  "options_live_tail_label": {
+    "message": "Restore the last answer after reload (Qwen)"
+  },
+  "options_live_tail_title": {
+    "message": "Local journal of the last Qwen live answer; enabled by default"
+  },
+  "options_live_tail_hint": {
+    "message": "Stores only the last completed Qwen answer in chrome.storage.local (24 h TTL, up to 256 KB, no URLs or attachments). Off — the journal is neither written nor read, and saved records are removed."
   },
   "options_archive_legend": {
     "message": "Archives (first history tier)"
