@@ -1,6 +1,6 @@
 {
   "name": "google-ai-monitor",
-  "version": "1.2.1",
+  "version": "1.2.2",
   "description": "Pake desktop app for Google Search AI Mode with AI Context Monitor",
   "private": true,
   "scripts": {
