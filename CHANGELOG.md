@@ -3,6 +3,26 @@
 Все заметные изменения проекта. Формат — [Keep a Changelog](https://keepachangelog.com/ru/1.1.0/),
 версионирование — [Semantic Versioning](https://semver.org/lang/ru/).
 
+## [1.2.3] - 2026-12-02
+
+Обновлён встроенный AI Context Monitor (**2.4.2 → 2.4.3**): TypeScript-
+миграция оставшихся MAIN-кандидатов (Stages 21–24) — AI Studio, Claude,
+Qwen, Google Search AI; поведение не менялось. Дополнительно исправлен
+Claude paste-queue fallback (`ptext` → `aptext`) с регресс-тестами; для
+текущего формата Claude ветка дормантна (работает inline-путь).
+
+### Изменено
+
+- Встроенное расширение синхронизировано до 2.4.3; `polyfill.js` и
+  `pake-bundle.google.js` пересобраны.
+- MSI собран с `--app-version 1.2.3`.
+
+### Проверки
+
+- `npm run check:version` — app 1.2.3 / ext 2.4.3.
+- `npm run check:bundle`.
+- `npm run lint`.
+
 ## [1.2.2] - 2026-12-01
 
 Обновлён встроенный AI Context Monitor (**2.4.1 → 2.4.2**): завершение

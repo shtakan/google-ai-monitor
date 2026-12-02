@@ -1,7 +1,7 @@
 # PROJECT_HANDOFF — Google-AI-Monitor
 
 Базовая версия документа для продолжения работы в будущих сессиях.
-Дата фиксации: 2026-12-01 · Версия: 1.2.2 · **Статус: расширение 2.4.2 встроено, бандл и MSI пересобраны**.
+Дата фиксации: 2026-12-02 · Версия: 1.2.3 · **Статус: расширение 2.4.3 встроено, бандл и MSI пересобраны**.
 
 ## 1. Что это
 
@@ -30,7 +30,7 @@ ESLint установлен только для CI/локальной прове
 google-ai-desktop-app/
 ├─ build-pake-bundle.js              # Google-сборщик бандла + инлайн настроек
 ├─ ai-context-monitor/               # КОПИЯ dist оригинального расширения
-│  ├─ manifest.json                  # версия 2.4.2 — источник истины по версии
+│  ├─ manifest.json                  # версия 2.4.3 — источник истины по версии
 │  ├─ core/google-search-intercept.js
 │  ├─ utils/google-search-folwr-parser.js
 │  ├─ utils/intercept-common.js
@@ -142,16 +142,16 @@ pake "https://www.google.com/search?udm=50" `
 
 ## 5. Статус
 
-**Упаковка 1.2.2.**
+**Упаковка 1.2.3.**
 
-- Встроенное расширение: **2.4.2**.
+- Встроенное расширение: **2.4.3**.
 - Google-бандл: `ai-context-monitor/pake-bundle.google.js` (~0.62 МБ), `node --check` — OK.
 - `npm run check:version` — 10 проверок; `npm run check:bundle` — OK.
 - `npm run lint` — 0 ошибок (3 предупреждения в upstream-файлах расширения).
-- MSI: `Google-AI-Monitor.msi` (собирается Pake с `--app-version 1.2.2`).
+- MSI: `Google-AI-Monitor.msi` (собирается Pake с `--app-version 1.2.3`).
 
-Обновление 1.2.2 (2026-12-01): расширение 2.4.1 → 2.4.2 (TypeScript-миграция MAIN,
-Stages 12–20; поведение не менялось). MSI пересобран.
+Обновление 1.2.3 (2026-12-02): расширение 2.4.2 → 2.4.3 (TypeScript-миграция MAIN,
+Stages 21–24; Claude paste-queue фикс). MSI пересобран.
 
 Обновление 1.1.0 (2026-11-24): расширение 2.0.38 → 2.2.0; в 2.2.0
 `utils/intercept-common.js` встроен в `core/google-search-intercept.js`,
