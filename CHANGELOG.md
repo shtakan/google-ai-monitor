@@ -3,6 +3,23 @@
 Все заметные изменения проекта. Формат — [Keep a Changelog](https://keepachangelog.com/ru/1.1.0/),
 версионирование — [Semantic Versioning](https://semver.org/lang/ru/).
 
+## [1.2.4] - 2026-12-02
+
+Обновлён встроенный AI Context Monitor (**2.4.3 → 2.4.4**): ускорение Qwen
+(P1/P1b), исправление полноты истории Qwen (ложный `[LOW CONFIDENCE]` на
+больших чатах) и узкий Claude paste-queue fallback.
+
+### Изменено
+
+- Встроенное расширение синхронизировано до 2.4.4; `polyfill.js` и
+  `pake-bundle.google.js` пересобраны.
+- MSI собран с `--app-version 1.2.4`.
+
+### Проверки
+
+- `node scripts/check-version-sync.mjs` — OK.
+- `node --check ai-context-monitor/pake-bundle.google.js` — OK.
+
 ## [1.2.3] - 2026-12-02
 
 Обновлён встроенный AI Context Monitor (**2.4.2 → 2.4.3**): TypeScript-

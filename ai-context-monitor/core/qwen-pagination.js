@@ -166,6 +166,16 @@
     var rs = !failedPage;
     return { action: "complete", reason: rs ? "end" : "no-start", reachedStart: rs, baseComplete: rs, warn: "" };
   }
+  function fullHistoryEnvelope(payload) {
+    if (!payload || typeof payload !== "object") return { ok: false, code: "no-json" };
+    var d = payload.data;
+    if (payload.success === false) {
+      return { ok: false, code: d && typeof d.code === "string" && d.code ? d.code : "api" };
+    }
+    var h = d && d.chat && d.chat.history;
+    if (!h || typeof h !== "object") return { ok: false, code: "no-history" };
+    return { ok: true, code: "" };
+  }
   function assignPageOrders(created, floor) {
     var list = Array.isArray(created) ? created : [];
     var n = list.length;
@@ -203,6 +213,7 @@
     historyPageUrl,
     paginationInfo,
     nextCursorOf,
+    fullHistoryEnvelope,
     oldestMessageId,
     pageStepDecision,
     assignPageOrders,
