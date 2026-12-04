@@ -770,7 +770,7 @@
     var rs = effectiveReachedStart(true, added, failedSkeleton);
     return { action: "complete", reason: rs ? "end" : "no-start", reachedStart: rs, baseComplete: rs, warn: "" };
   }
-  function resetPaginationCounters(prev) {
+  function resetPaginationCounters(_prev) {
     return { pageCount: 0, startTs: 0 };
   }
   function completenessOracle(state) {

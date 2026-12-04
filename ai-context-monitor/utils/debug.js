@@ -69,7 +69,7 @@ var __aiCmDebugClassic = (() => {
       return [];
     }
   }
-  function debugLog(level, ...rest) {
+  function debugLog(level, ..._rest) {
     var args = Array.prototype.slice.call(arguments, 1);
     try {
       var line = args.map(__aiCmStringifyArg).join(" ");
