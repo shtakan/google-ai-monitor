@@ -16,6 +16,7 @@ const EXPECTED = {
   publisher: 'shtakan',
   upgradeCode: '1C20C118-69EF-5D6B-B87E-72ECDC2A4AAA',
 };
+const EXPECTED_ENDPOINT = 'https://github.com/shtakan/google-ai-monitor/releases/latest/download/latest.json';
 const PLACEHOLDER = 'REPLACE_WITH_PRODUCTION_MINISIGN_PUBLIC_KEY';
 
 export function validateConfig(config, { allowPlaceholder = false } = {}) {
@@ -36,8 +37,10 @@ export function validateConfig(config, { allowPlaceholder = false } = {}) {
   const updater = config.plugins?.updater;
   if (!updater) return [...errors, 'plugins.updater is missing'];
   if (updater.windows?.installMode !== 'passive') fail('updater windows.installMode must be "passive"');
-  if (!Array.isArray(updater.endpoints) || updater.endpoints.length === 0) {
-    fail('updater endpoints are missing');
+  if (!Array.isArray(updater.endpoints) || updater.endpoints.length !== 1) {
+    fail('updater must have exactly one stable endpoint');
+  } else if (updater.endpoints[0] !== EXPECTED_ENDPOINT) {
+    fail(`stable endpoint must stay ${EXPECTED_ENDPOINT}`);
   } else {
     for (const endpoint of updater.endpoints) {
       let parsed;
