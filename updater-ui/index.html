@@ -1,0 +1,68 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Обновление — Google-AI-Monitor</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <main class="card">
+    <header class="head">
+      <div class="logo" aria-hidden="true">G</div>
+      <div>
+        <h1>Обновление Google-AI-Monitor</h1>
+        <p class="sub" id="version-line">Проверяем версию…</p>
+      </div>
+    </header>
+
+    <section id="state" class="state" aria-live="polite">
+      <div class="spinner" id="spinner"></div>
+      <p id="headline">Проверяем обновления…</p>
+      <p id="detail" class="detail"></p>
+    </section>
+
+    <section id="notes-wrap" class="notes-wrap" hidden>
+      <h2>Что нового</h2>
+      <pre id="notes" class="notes"></pre>
+    </section>
+
+    <section id="progress-wrap" class="progress-wrap" hidden>
+      <div class="bar"><div id="bar" class="bar-fill"></div></div>
+      <p id="progress-text" class="progress-text">0%</p>
+    </section>
+
+    <p id="error" class="error" hidden></p>
+
+    <section id="hash-wrap" class="hash-wrap" hidden>
+      <span>SHA-256 MSI:</span>
+      <code id="hash"></code>
+    </section>
+
+    <div class="actions">
+      <button id="primary" class="primary" type="button" hidden></button>
+      <button id="secondary" class="secondary" type="button" hidden></button>
+      <button id="later" class="ghost" type="button" hidden>Позже</button>
+    </div>
+
+    <div class="links">
+      <button id="manual" class="link" type="button">Скачать вручную с GitHub Releases</button>
+      <button id="close" class="link muted" type="button">Закрыть</button>
+    </div>
+
+    <footer class="foot">
+      <p>
+        Обновление проверяется по HTTPS и подписывается minisign; подпись
+        проверяется до установки. SHA-256 показывается для ручной проверки.
+      </p>
+      <p>
+        Windows может показать «Неизвестный издатель» / SmartScreen: это
+        ожидаемое ограничение бесплатной сборки без Authenticode. Оно не
+        отменяет проверку minisign.
+      </p>
+      <p id="channel-line" class="channel"></p>
+    </footer>
+  </main>
+  <script src="app.js"></script>
+</body>
+</html>

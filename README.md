@@ -2,24 +2,49 @@
 
 # Google-AI-Monitor
 
-**Google-AI-Monitor** is a desktop app built with [Pake](https://github.com/tw93/Pake)
-(Rust + Tauri + WebView2) for **Google Search AI Mode** (`google.com/search?udm=50`),
-with the **AI Context Monitor** extension built in: the badge shows context usage, the
-model and the limit, and settings open right on the page.
+**Google-AI-Monitor** is a desktop app built with Tauri 2.12.7 (Rust + WebView2)
+for **Google Search AI Mode** (`google.com/search?udm=50`), with the
+**AI Context Monitor** extension built in: the badge shows context usage, the
+model and the limit, and settings open right on the page. Pake 3.x was the
+previous shell and remains the behavior reference.
 
 - **Extension repository:** [shtakan/ai-context-monitor](https://github.com/shtakan/ai-context-monitor)
-- **Stack:** Pake 3.x (Rust, Tauri, WebView2); Node.js is used only to build the injected bundle
+- **Stack:** Tauri 2.12.7 (Rust, WebView2); Node.js builds the injected bundle and updater UI
 - **Platform:** Windows (MSI installer, WebView2 Runtime)
 - **Current version:** 1.2.5 - see [CHANGELOG.md](CHANGELOG.md)
 - **Bundled extension:** 2.4.5 - AI Context Monitor, see [manifest.json](ai-context-monitor/manifest.json)
 
 ## Installation
 
-1. Run `Google-AI-Monitor.msi` from this folder.
-2. Open the installed **Google-AI-Monitor**.
-3. Sign in to Google if needed and open AI Mode:
+1. Download the latest `Google-AI-Monitor_*.msi` and `SHA256SUMS.txt` from the
+   [Releases page](https://github.com/shtakan/google-ai-monitor/releases).
+2. Verify the MSI (optional but recommended):
+   `Get-FileHash .\Google-AI-Monitor_*.msi -Algorithm SHA256` — the hash must match
+   `SHA256SUMS.txt`.
+3. Open the installed **Google-AI-Monitor**.
+4. Sign in to Google if needed and open AI Mode:
    `https://www.google.com/search?udm=50`.
-4. Ask a question. The context badge appears in the bottom-right corner.
+5. Ask a question. The context badge appears in the bottom-right corner.
+
+> **Free-mode note.** The installer is not Authenticode-signed. Windows will show
+> **"Unknown publisher"** / SmartScreen: choose **More info → Run anyway**. This is
+> a known limitation of the free build, not a sign that the update is invalid.
+> Updates are still minisign-signed and the signature is verified before install.
+
+## Updates
+
+- The app checks GitHub Releases over HTTPS 20 seconds after start (non-blocking)
+  and offers an update window with release notes, **Download and install** and
+  **Later**. Nothing is installed without explicit consent.
+- Manual check: **⚙ Extension settings → ⟳ Application updates**, the
+  `Ctrl+Alt+U` hotkey, or the check button in the update window.
+- The MSI is installed in passive mode. Windows asks for UAC confirmation; if you
+  cancel, the old version stays and you can relaunch it.
+- If the network, signature, UAC or installer fails, use the
+  **Download manually from GitHub Releases** link and verify SHA-256. The update
+  window also shows the expected SHA-256.
+- Release notes and channels: `docs/UPDATER.md`. Beta channel is opt-in via
+  `%APPDATA%\Google-AI-Monitor\updater\channel` (`beta`), stable is the default.
 
 ## Extension settings
 
@@ -40,6 +65,7 @@ Changes apply immediately, with no restart.
 
 - **Ctrl+Alt+,** — open/close settings. Works even when the indicator is hidden.
 - **Ctrl+Alt+H** — show/hide the indicator on the page.
+- **Ctrl+Alt+U** — open the application update window (manual check).
 
 ## What is saved
 
@@ -49,7 +75,7 @@ is closer to the behavior of `chrome.storage.session` in Chrome.
 
 ## Build
 
-Requirements: Node.js 20+, Pake CLI 3.x, WebView2 Runtime.
+Requirements: Node.js 20+, Rust stable, WebView2 Runtime.
 
 ```powershell
 cd C:\Users\oleg\Desktop\~AI~\google-ai-desktop-app
@@ -57,17 +83,17 @@ cd C:\Users\oleg\Desktop\~AI~\google-ai-desktop-app
 # 1. Injected extension bundle
 node .\build-pake-bundle.js
 node --check .\ai-context-monitor\pake-bundle.google.js
+node .\scripts\check-version-sync.mjs
 
-# 2. App + MSI
-pake "https://www.google.com/search?udm=50" `
-  --name "Google-AI-Monitor" `
-  --identifier com.shtakan.googleaimonitor `
-  --app-version 1.0.0 `
-  --icon .\icons\img.png `
-  --inject .\ai-context-monitor\pake-bundle.google.js
+# 2. App + MSI (Tauri 2 shell)
+npm run tauri:build
 ```
 
-The result is `Google-AI-Monitor.msi` in the project root.
+The result is `src-tauri\target\release\bundle\msi\Google-AI-Monitor_<version>_x64_en-US.msi`.
+For updater artifacts set `TAURI_SIGNING_PRIVATE_KEY` and
+`TAURI_SIGNING_PRIVATE_KEY_PASSWORD` before the build (never commit the key).
+The Pake build command is kept only in `PROJECT_HANDOFF.md` as historical
+reference; the Pake CLI is no longer required.
 
 Pake wraps every `--inject` JS file in `window.addEventListener('DOMContentLoaded', ...)`,
 so the bundle cannot run at `document_start` like the Chrome extension does. Google requests
@@ -149,6 +175,9 @@ are kept in `icons/archive/`.
 
 ## Limitations
 
+- The MSI is not Authenticode-signed: Windows shows "Unknown publisher" /
+  SmartScreen. This is the accepted free-mode limitation; minisign verification
+  still protects the update payload.
 - Google AI Mode is not available in every country/account; WebView2 may show consent,
   captcha or a `/sorry/` page. This is a Google limitation, not an extension bug.
 - Export and diagnostics use `chrome.tabs.sendMessage`; in Pake they work through
@@ -172,7 +201,11 @@ are kept in `icons/archive/`.
 - `ai-context-monitor/polyfill.js` — `chrome.*` shim for WebView2.
 - `ai-context-monitor/options/options.html`, `options.css` — settings page.
 - `ai-context-monitor/options.js` — settings logic.
-- `icons/img.png` — app icon for `--icon`.
+- `icons/img.png` — source app icon.
+- `src-tauri/` — the Rust/Tauri shell: main window, WebView2 downloads, popups, single instance, updater.
+- `updater-ui/` — the local, capability-scoped update window.
+- `docs/UPDATER.md` — update contract, keys, canary, rollback, kill-switch.
+- `docs/decisions/free-mode-updater.md` — architecture decision and Pake parity checklist.
 - `scripts/check-version-sync.mjs` — version consistency check.
 - `PROJECT_HANDOFF.md` — architecture and project status.
 

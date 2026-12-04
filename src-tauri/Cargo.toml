@@ -1,0 +1,36 @@
+[package]
+name = "pake-googleaimonitor"
+version = "1.2.5"
+description = "Google-AI-Monitor desktop shell (Tauri 2, AI Context Monitor built in)"
+authors = ["shtakan"]
+edition = "2021"
+rust-version = "1.85"
+
+[lib]
+name = "google_ai_monitor_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "=2.7.6", features = [] }
+
+[dependencies]
+tauri = { version = "=2.12.7", features = [] }
+tauri-plugin-updater = "=2.14.1"
+tauri-plugin-single-instance = "=2.5.5"
+tauri-plugin-window-state = "=2.5.0"
+tauri-plugin-opener = "=2.7.3"
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+sha2 = "=0.10.9"
+uuid = { version = "=1.29.3", features = ["v4"] }
+
+[target.'cfg(windows)'.dependencies]
+webview2-com = "=0.39.1"
+windows-core = "=0.62.2"
+
+[profile.release]
+codegen-units = 1
+lto = "thin"
+opt-level = "z"
+strip = true
+panic = "abort"

@@ -1,0 +1,7 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "updater-window",
+  "description": "Local updater UI window. The remote app webview has no capability.",
+  "windows": ["updater"],
+  "permissions": ["core:default"]
+}

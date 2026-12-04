@@ -14,3 +14,12 @@ dist/
 
 # Логи
 *.log
+
+# Tauri build output and updater artifacts (generated in CI)
+src-tauri/target/
+src-tauri/gen/
+latest.json
+SHA256SUMS.txt
+RELEASE_NOTES.md
+*.sig
+src-tauri/tauri.*.conf.json

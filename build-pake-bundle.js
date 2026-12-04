@@ -252,6 +252,7 @@ optionsHtml = optionsHtml.replace(
 bundle += section('pake-settings', `
 (function () {
   var OPTIONS_HTML = ${JSON.stringify(optionsHtml)};
+  var UPDATER_ROUTE = 'https://updates.ai-context-monitor.invalid/open';
   var overlay = null;
 
   function closeOptions() {
@@ -326,6 +327,17 @@ bundle += section('pake-settings', `
       (ev.code === 'KeyH' || ev.key === 'h' || ev.key === 'H' || ev.key === 'р' || ev.key === 'Р'));
   }
 
+  function isUpdateShortcut(ev) {
+    return !!(ev && ev.ctrlKey && ev.altKey && !ev.shiftKey &&
+      (ev.code === 'KeyU' || ev.key === 'u' || ev.key === 'U' || ev.key === 'у' || ev.key === 'У'));
+  }
+
+  function openAppUpdates() {
+    try { window.top.location.href = UPDATER_ROUTE; } catch (e) {
+      try { window.location.href = UPDATER_ROUTE; } catch (e2) {}
+    }
+  }
+
   function toggleWidget() {
     try {
       chrome.storage.sync.get(['showWidget'], function (res) {
@@ -349,7 +361,7 @@ bundle += section('pake-settings', `
         hint.id = 'ai-cm-pake-hint';
         hint.className = 'hint';
         hint.style.marginTop = '6px';
-        hint.textContent = 'Если индикатор скрыт: Ctrl+Alt+H — показать, Ctrl+Alt+, — настройки.';
+        hint.textContent = 'Если индикатор скрыт: Ctrl+Alt+H — показать, Ctrl+Alt+, — настройки, Ctrl+Alt+U — обновления.';
         row.insertAdjacentElement('afterend', hint);
       }
 
@@ -366,6 +378,9 @@ bundle += section('pake-settings', `
           } else if (isWidgetShortcut(ev)) {
             ev.preventDefault();
             toggleWidget();
+          } else if (isUpdateShortcut(ev)) {
+            ev.preventDefault();
+            openAppUpdates();
           }
         }, true);
       }
@@ -379,23 +394,41 @@ bundle += section('pake-settings', `
     } else if (isWidgetShortcut(ev)) {
       ev.preventDefault();
       toggleWidget();
+    } else if (isUpdateShortcut(ev)) {
+      ev.preventDefault();
+      openAppUpdates();
     }
   }, true);
 
   function addSettingsButton() {
     var panel = document.getElementById('ai-widget-panel');
-    if (!panel || panel.querySelector('.ai-cm-settings-btn')) return;
-    var btn = document.createElement('button');
-    btn.type = 'button';
-    btn.className = 'ai-cm-btn ai-cm-settings-btn';
-    btn.textContent = '⚙ Настройки расширения';
-    btn.style.cssText = 'margin-top:8px;width:100%;';
-    btn.addEventListener('click', function (ev) {
-      ev.preventDefault();
-      ev.stopPropagation();
-      openOptions();
-    });
-    panel.appendChild(btn);
+    if (!panel) return;
+    if (!panel.querySelector('.ai-cm-settings-btn')) {
+      var btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'ai-cm-btn ai-cm-settings-btn';
+      btn.textContent = '⚙ Настройки расширения';
+      btn.style.cssText = 'margin-top:8px;width:100%;';
+      btn.addEventListener('click', function (ev) {
+        ev.preventDefault();
+        ev.stopPropagation();
+        openOptions();
+      });
+      panel.appendChild(btn);
+    }
+    if (!panel.querySelector('.ai-cm-updates-btn')) {
+      var updates = document.createElement('button');
+      updates.type = 'button';
+      updates.className = 'ai-cm-btn ai-cm-updates-btn';
+      updates.textContent = '⟳ Обновления приложения';
+      updates.style.cssText = 'margin-top:6px;width:100%;';
+      updates.addEventListener('click', function (ev) {
+        ev.preventDefault();
+        ev.stopPropagation();
+        openAppUpdates();
+      });
+      panel.appendChild(updates);
+    }
   }
 
   function start() { setInterval(addSettingsButton, 1000); }
@@ -419,6 +452,7 @@ positions.ParserExport = bundle.indexOf('window.parseGoogleFolwrOpen');
 positions.Intercept = bundle.indexOf('window.__aiCmGoogleSearchInterceptInstalled');
 positions.Ui = bundle.indexOf('/* ===== UI bootstrap');
 positions.Settings = bundle.indexOf('/* ===== pake-settings ===== */');
+positions.UpdaterRoute = bundle.indexOf('updates.ai-context-monitor.invalid/open');
 positions.Recovery = bundle.indexOf('/* ===== pake-folwr-recovery ===== */');
 positions.Keepalive = bundle.indexOf('/* ===== pake-ui-keepalive ===== */');
 positions.TopGate = bundle.indexOf('var __aiCmPakeTopFrame = true;');
@@ -432,6 +466,7 @@ if (positions.Intercept === -1) errors.push('intercept не установлен
 if (positions.ParserExport > positions.Intercept) errors.push('parseGoogleFolwrOpen объявлен ПОСЛЕ intercept');
 if (positions.Ui === -1 || positions.Ui < positions.Intercept) errors.push('UI должен идти после intercept');
 if (positions.Settings === -1 || positions.Settings < positions.Ui) errors.push('настройки должны идти после UI');
+if (positions.UpdaterRoute === -1) errors.push('не найдена кнопка/маршрут обновлений приложения');
 if (positions.TopGate === -1 || positions.TopGate > positions.ParserExport) errors.push('top-frame gate должен стоять до перехватчика');
 if (positions.Recovery === -1 || positions.Recovery < positions.Intercept) errors.push('folwr-recovery должен идти после intercept');
 if (positions.Keepalive === -1 || positions.Keepalive < positions.Recovery) errors.push('ui-keepalive должен идти после folwr-recovery');

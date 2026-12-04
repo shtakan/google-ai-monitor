@@ -2,24 +2,47 @@
 
 # Google-AI-Monitor
 
-**Google-AI-Monitor** — десктопное приложение на [Pake](https://github.com/tw93/Pake)
-(Rust + Tauri + WebView2) для **Google Search AI Mode** (`google.com/search?udm=50`)
+**Google-AI-Monitor** — десктопное приложение на Tauri 2.12.7 (Rust + WebView2)
+для **Google Search AI Mode** (`google.com/search?udm=50`)
 со встроенным расширением **AI Context Monitor**: бейдж показывает загрузку контекста,
 модель и лимит, а настройки расширения открываются прямо на странице.
+Pake 3.x был прежней оболочкой и остаётся референсом поведения.
 
 - **Репозиторий расширения:** [shtakan/ai-context-monitor](https://github.com/shtakan/ai-context-monitor)
-- **Стек:** Pake 3.x (Rust, Tauri, WebView2); Node.js — только для сборки инжектируемого бандла
+- **Стек:** Tauri 2.12.7 (Rust, WebView2); Node.js собирает бандл и updater-UI
 - **Платформа:** Windows (MSI-установщик, WebView2 Runtime)
 - **Текущая версия:** 1.2.5 - см. [CHANGELOG.md](CHANGELOG.md)
 - **Bundled extension:** 2.4.5 — AI Context Monitor, см. [manifest.json](ai-context-monitor/manifest.json)
 
 ## Установка
 
-1. Запустите `Google-AI-Monitor.msi` из этой папки.
-2. Откройте установленный **Google-AI-Monitor**.
-3. При необходимости войдите в Google и откройте AI Mode:
+1. Скачайте `Google-AI-Monitor_*.msi` и `SHA256SUMS.txt` со
+   [страницы релизов](https://github.com/shtakan/google-ai-monitor/releases).
+2. Проверьте MSI (желательно):
+   `Get-FileHash .\Google-AI-Monitor_*.msi -Algorithm SHA256` — хеш должен совпасть
+   с `SHA256SUMS.txt`.
+3. Откройте установленный **Google-AI-Monitor**.
+4. При необходимости войдите в Google и откройте AI Mode:
    `https://www.google.com/search?udm=50`.
-4. Задайте вопрос. Бейдж контекста появится в правом нижнем углу.
+5. Задайте вопрос. Бейдж контекста появится в правом нижнем углу.
+
+> **Free-mode.** Установщик не подписан Authenticode. Windows покажет
+> **«Неизвестный издатель»** / SmartScreen: выберите **Подробнее → Выполнить
+> в любом случае**. Это известное ограничение бесплатной сборки, а не признак
+> подмены. Обновления подписаны minisign, подпись проверяется до установки.
+
+## Обновления
+
+- Через 20 секунд после старта приложение неблокирующе проверяет GitHub Releases
+  по HTTPS и показывает окно с release notes, кнопками **«Скачать и установить»**
+  и **«Позже»**. Без явного согласия ничего не устанавливается.
+- Ручная проверка: **⚙ Настройки расширения → ⟳ Обновления приложения**,
+  `Ctrl+Alt+U` или кнопка в окне обновления.
+- MSI ставится в passive-режиме. Windows запросит UAC; при отмене остаётся
+  старая версия, приложение можно запустить снова.
+- При ошибке сети/подписи/UAC используйте ссылку **«Скачать вручную с GitHub
+  Releases»** и проверьте SHA-256. Ожидаемый SHA-256 показан в окне обновления.
+- Контракт, каналы и откат: `docs/UPDATER.md`.
 
 ## Настройки расширения
 
@@ -40,6 +63,7 @@
 
 - **Ctrl+Alt+,** — открыть/закрыть настройки. Работает, даже если индикатор скрыт.
 - **Ctrl+Alt+H** — показать/скрыть индикатор на странице.
+- **Ctrl+Alt+U** — открыть окно обновлений приложения (ручная проверка).
 
 ## Что сохраняется
 
@@ -49,7 +73,7 @@ API-ключ (BYOK) хранится в `sessionStorage` и очищается �
 
 ## Сборка
 
-Требования: Node.js 20+, установленный Pake CLI 3.x, WebView2 Runtime.
+Требования: Node.js 20+, Rust stable, WebView2 Runtime.
 
 ```powershell
 cd C:\Users\oleg\Desktop\~AI~\google-ai-desktop-app
@@ -57,20 +81,24 @@ cd C:\Users\oleg\Desktop\~AI~\google-ai-desktop-app
 # 1. Инжектируемый бандл расширения
 node .\build-pake-bundle.js
 node --check .\ai-context-monitor\pake-bundle.google.js
+node .\scripts\check-version-sync.mjs
 
-# 2. Приложение + MSI
-pake "https://www.google.com/search?udm=50" --name "Google-AI-Monitor" --identifier com.shtakan.googleaimonitor --app-version 1.0.0 --icon .\icons\img.png --inject .\ai-context-monitor\pake-bundle.google.js
+# 2. Приложение + MSI (Tauri 2 shell)
+npm run tauri:build
 ```
 
-Результат — `Google-AI-Monitor.msi` в корне проекта.
+Результат — `src-tauri\target\release\bundle\msi\Google-AI-Monitor_<версия>_x64_en-US.msi`.
+Для updater-артефактов задайте `TAURI_SIGNING_PRIVATE_KEY` и
+`TAURI_SIGNING_PRIVATE_KEY_PASSWORD` (ключ не коммитить). Pake CLI для сборки
+больше не нужен; старая команда оставлена в `PROJECT_HANDOFF.md` как история.
 
-Pake оборачивает каждый `--inject` JS в `window.addEventListener('DOMContentLoaded', ...)`,
-поэтому бандл не может стартовать на `document_start`, как это делает Chrome-расширение.
-Google запрашивает историю треда (`GET /async/folwr`) раньше `DOMContentLoaded`; без неё
-бейдж считает только текст DOM и показывает заниженный процент. Бандл компенсирует это:
-берёт URL уже выполненного `/async/folwr` из Resource Timing и повторяет запрос через
-пропатченный `fetch` — сетевая история восстанавливается полностью. Дополнительно бандл
-работает только в главном фрейме, как `allFrames: false` у Chrome-расширения.
+Раньше Pake оборачивал каждый `--inject` JS в `window.addEventListener('DOMContentLoaded', ...)`,
+поэтому бандл не мог стартовать на `document_start`, как Chrome-расширение. Google
+запрашивает историю треда (`GET /async/folwr`) раньше `DOMContentLoaded`; без неё бейдж
+считал только текст DOM и показывал заниженный процент. Новый shell инжектит бандл на
+`document_start`, а `pake-folwr-recovery` остаётся страховкой: он берёт URL уже
+выполненного `/async/folwr` из Resource Timing и повторяет запрос через пропатченный
+`fetch`. Бандл по-прежнему работает только в главном фрейме, как `allFrames: false`.
 
 Перед проверкой новой сборки **удалите старую версию приложения**: работающий процесс
 держит прежний бандл, а Windows может показать старое окно/иконку.

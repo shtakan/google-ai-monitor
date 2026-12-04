@@ -1,0 +1,21 @@
+{
+  "productName": "Google-AI-Monitor QA",
+  "identifier": "com.shtakan.googleaimonitor.qa",
+  "version": "1.2.6",
+  "mainBinaryName": "pake-googleaimonitor-qa",
+  "bundle": {
+    "windows": {
+      "wix": {
+        "upgradeCode": "A1B2C3D4-E5F6-4789-8ABC-DEF012345678"
+      }
+    }
+  },
+  "plugins": {
+    "updater": {
+      "pubkey": "REPLACE_WITH_TEST_MINISIGN_PUBLIC_KEY",
+      "endpoints": ["http://127.0.0.1:8787/latest.json"],
+      "dangerousInsecureTransportProtocol": true,
+      "windows": { "installMode": "passive" }
+    }
+  }
+}

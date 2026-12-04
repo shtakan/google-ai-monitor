@@ -1,7 +1,7 @@
 # PROJECT_HANDOFF — Google-AI-Monitor
 
 Базовая версия документа для продолжения работы в будущих сессиях.
-Дата фиксации: 2026-12-02 · Версия: 1.2.3 · **Статус: расширение 2.4.3 встроено, бандл и MSI пересобраны**.
+Дата фиксации: 2026-12-04 · Версия: 1.2.5 · **Статус: Tauri 2 shell + free-mode updater; расширение 2.4.5 встроено**.
 
 ## 1. Что это
 
@@ -15,14 +15,15 @@ Chrome MV3): бейдж показывает загрузку контекста
 
 | Слой | Технология |
 |---|---|
-| Оболочка приложения | Pake 3.x — **Rust + Tauri**, WebView2 (Windows) |
+| Оболочка приложения | Tauri 2.12.7 — **Rust + WebView2** (Windows), собственный минимальный shell |
 | Рантайм страницы | WebView2 / Chromium, `www.google.com/search?udm=50` |
 | Расширение внутри страницы | JS (Chrome MV3 `dist`), один инжектируемый бандл |
 | Сборка бандла | Node.js, `build-pake-bundle.js` (без внешних зависимостей) |
-| Установщик | MSI (генерирует Pake), иконка `icons/img.png` |
+| Установщик | MSI (Tauri bundler), иконка `icons/img.png` |
+| Обновления | `tauri-plugin-updater`, minisign, HTTPS GitHub Releases, passive MSI |
 
-`node_modules/` оставлен от исходного проекта; для сборки бандла он не нужен.
-ESLint установлен только для CI/локальной проверки.
+Pake 3.x был прежней оболочкой и остаётся референсом поведения. `node_modules/`
+нужен для ESLint/CLI; для сборки бандла сам по себе не требуется.
 
 ## 3. Архитектура репозитория
 
@@ -30,15 +31,24 @@ ESLint установлен только для CI/локальной прове
 google-ai-desktop-app/
 ├─ build-pake-bundle.js              # Google-сборщик бандла + инлайн настроек
 ├─ ai-context-monitor/               # КОПИЯ dist оригинального расширения
-│  ├─ manifest.json                  # версия 2.4.3 — источник истины по версии
+│  ├─ manifest.json                  # версия 2.4.5 — источник истины по версии
 │  ├─ core/google-search-intercept.js
 │  ├─ utils/google-search-folwr-parser.js
 │  ├─ utils/intercept-common.js
 │  ├─ polyfill.js                    # шим chrome.* для WebView2
 │  ├─ pake-bundle.google.js          # СГЕНЕРИРОВАННЫЙ бандл — не править руками
 │  └─ options/, content.js, options.js, …
-├─ icons/img.png                      # иконка приложения для --icon
-├─ Google-AI-Monitor.msi             # готовый установщик (в .gitignore)
+├─ src-tauri/                        # Rust/Tauri 2 shell
+│  ├─ src/lib.rs                     # главное окно, popups, reserved updater route
+│  ├─ src/download.rs                # WebView2 downloads → Downloads
+│  ├─ src/updater.rs                 # check/download/install, rollout, snooze, logs
+│  ├─ tauri.conf.json                # identifier, MSI, upgradeCode, updater endpoint
+│  └─ capabilities/updater.json      # capability только для локального updater-окна
+├─ updater-ui/                       # локальное окно обновлений (HTML/CSS/JS)
+├─ tools/                            # latest.json, release gate, tests
+├─ docs/UPDATER.md                   # контракт обновлений, ключи, canary, rollback
+├─ docs/decisions/free-mode-updater.md
+├─ icons/img.png                     # исходная иконка приложения
 ├─ README.md, README.ru.md, CHANGELOG.md, LICENSE, PROJECT_HANDOFF.md
 └─ scripts/check-version-sync.mjs    # проверка версий
 ```
@@ -123,7 +133,19 @@ cd C:\Users\oleg\Desktop\~AI~\google-ai-desktop-app
 node .\build-pake-bundle.js
 node --check .\ai-context-monitor\pake-bundle.google.js
 
-# 2. приложение + MSI
+# 2. версии и приложение + MSI
+node .\scripts\check-version-sync.mjs
+npm run tauri:build
+```
+
+Результат — `src-tauri\target\release\bundle\msi\Google-AI-Monitor_<version>_x64_en-US.msi`.
+Для updater-артефактов задать `TAURI_SIGNING_PRIVATE_KEY` и
+`TAURI_SIGNING_PRIVATE_KEY_PASSWORD` (секреты, не коммитить). Перед проверкой новой
+сборки **закрыть старую версию приложения**: работающий процесс держит прежний бандл.
+
+Историческая Pake-команда (не используется новым shell):
+
+```powershell
 pake "https://www.google.com/search?udm=50" `
   --name "Google-AI-Monitor" `
   --identifier com.shtakan.googleaimonitor `
@@ -132,9 +154,6 @@ pake "https://www.google.com/search?udm=50" `
   --inject .\ai-context-monitor\pake-bundle.google.js
 ```
 
-Результат — `Google-AI-Monitor.msi` в корне. Перед проверкой новой сборки **удалить
-старую версию приложения**: работающий процесс держит прежний бандл.
-
 Обновление расширения из источника: собрать `dist` в `ai-context-monitor-clean`,
 скопировать всё содержимое `dist` в `ai-context-monitor/` с заменой, синхронизировать
 версию в `polyfill.js`, проверить `MAIN_WORLD_FILES`, пересобрать бандл. Подробный цикл —
@@ -142,9 +161,18 @@ pake "https://www.google.com/search?udm=50" `
 
 ## 5. Статус
 
-**Упаковка 1.2.3.**
+**Updater 2026-12-04.** Shell переведён на Tauri 2.12.7. Free-mode updater
+использует тот же код, что проверен на пилоте DeepSeek: check → download →
+minisign verify → SHA-256 → passive MSI; rollout/kill-switch/no-downgrade;
+updater-окно изолировано capability. Production UpgradeCode
+`{1C20C118-69EF-5D6B-B87E-72ECDC2A4AAA}` сохранён, `ALLUSERS=1` и publisher
+`shtakan` проверяются `tools/check-updater-config.mjs`. Полная установка/UAC и
+Windows 10/11 — ручная матрица. Без production pubkey и GitHub secrets релиз
+блокируется.
 
-- Встроенное расширение: **2.4.3**.
+**Упаковка 1.2.5.**
+
+- Встроенное расширение: **2.4.5**.
 - Google-бандл: `ai-context-monitor/pake-bundle.google.js` (~0.62 МБ), `node --check` — OK.
 - `npm run check:version` — 10 проверок; `npm run check:bundle` — OK.
 - `npm run lint` — 0 ошибок (3 предупреждения в upstream-файлах расширения).
@@ -198,10 +226,15 @@ Stages 21–24; Claude paste-queue фикс). MSI пересобран.
 
 1. Не править `ai-context-monitor/` вручную, кроме `polyfill.js` и сгенерированного бандла.
 2. Не трогать `pake-bundle.google.js` напрямую — генерировать `build-pake-bundle.js`.
-3. Держать версии `manifest.json`, `polyfill.js`, `README*`, `docs/index.html` и
-   `package.json` согласованными; проверять `node scripts/check-version-sync.mjs`.
+3. Держать версии `manifest.json`, `polyfill.js`, `README*`, `docs/index.html`,
+   `package.json`, `src-tauri/tauri.conf.json` и `src-tauri/Cargo.toml` согласованными;
+   проверять `npm run check:version`.
 4. После изменения бандла — `node --check`, пересборка MSI и переустановка приложения.
 5. Не смешивать Google- и DeepSeek-сборки: у них разные `--name`, `--identifier`,
-   `--icon`, URL и MSI.
-6. Файлы: UTF-8, LF. В git не попадают `node_modules/`, `*.msi`, `*.exe`, `dist/`, `.env`,
-   `*.log`.
+   `--icon`, URL, upgradeCode и MSI.
+6. Updater: production pubkey — только в `src-tauri/tauri.conf.json`; приватный ключ и
+   пароль — только в GitHub Secrets / офлайн. Не коммитить `*.key`, `*.sig`, `latest.json`.
+7. Контракт обновлений — `docs/UPDATER.md`; архитектурное решение —
+   `docs/decisions/free-mode-updater.md`. Менять UpgradeCode нельзя.
+8. Файлы: UTF-8, LF. В git не попадают `node_modules/`, `*.msi`, `*.exe`, `dist/`, `.env`,
+   `*.log`, `src-tauri/target/`, `src-tauri/gen/`.

@@ -1,13 +1,19 @@
 {
   "name": "google-ai-monitor",
   "version": "1.2.5",
-  "description": "Pake desktop app for Google Search AI Mode with AI Context Monitor",
+  "description": "Google Search AI Mode desktop app (Tauri 2) with AI Context Monitor built in",
   "private": true,
   "scripts": {
     "build:bundle": "node build-pake-bundle.js",
     "check:bundle": "node --check ai-context-monitor/pake-bundle.google.js",
     "check:version": "node scripts/check-version-sync.mjs",
-    "lint": "eslint ."
+    "check:updater": "node tools/check-updater-config.mjs --allow-placeholder",
+    "check:updater:release": "node tools/check-updater-config.mjs",
+    "release:manifest": "node tools/make-update-manifest.mjs",
+    "lint": "eslint .",
+    "test": "node --test tools/tests/*.test.mjs",
+    "tauri:dev": "tauri dev",
+    "tauri:build": "tauri build --bundles msi"
   },
   "keywords": [
     "pake",
@@ -17,6 +23,7 @@
   ],
   "type": "commonjs",
   "devDependencies": {
+    "@tauri-apps/cli": "2.12.6",
     "eslint": "^10.13.0"
   }
 }

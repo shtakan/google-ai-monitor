@@ -70,6 +70,13 @@ function resolveAnchors() {
 const POINTS = [
   { kind: 'app', source: 'package.json', anchor: true, label: 'package.json version',
     read: (ctx) => ctx.pkg.version },
+  { kind: 'app', source: 'src-tauri/tauri.conf.json', label: 'src-tauri/tauri.conf.json version',
+    read: () => readJson('src-tauri/tauri.conf.json').version },
+  { kind: 'app', source: 'src-tauri/Cargo.toml', label: 'src-tauri/Cargo.toml package version',
+    read: () => capture('src-tauri/Cargo.toml', /^version\s*=\s*"(\d+\.\d+\.\d+)"/m, 'package version') },
+  { kind: 'app', source: 'src-tauri/Cargo.lock', label: 'src-tauri/Cargo.lock package version',
+    read: () => capture('src-tauri/Cargo.lock',
+      /name = "pake-googleaimonitor"\r?\nversion = "(\d+\.\d+\.\d+)"/, 'package version') },
   { kind: 'app', source: 'package-lock.json', label: 'package-lock.json version',
     read: () => readJson('package-lock.json').version },
   { kind: 'app', source: 'package-lock.json', label: 'package-lock.json packages[""].version',

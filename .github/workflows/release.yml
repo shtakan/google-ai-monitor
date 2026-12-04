@@ -1,0 +1,124 @@
+﻿name: Release
+
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Existing tag to build (for example v1.3.0)'
+        required: true
+      rollout:
+        description: 'Rollout percent (0..100); 0 is a kill-switch'
+        required: false
+        default: '100'
+      disabled:
+        description: 'Publish a kill-switch manifest (disabled=true)'
+        type: boolean
+        required: false
+        default: false
+
+permissions:
+  contents: write
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    env:
+      TAG: ${{ inputs.tag || github.ref_name }}
+      ROLLOUT: ${{ inputs.rollout || vars.UPDATER_ROLLOUT || '100' }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.tag || github.ref }}
+
+      - name: Setup Node 20
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Build injected bundle
+        run: node build-pake-bundle.js
+
+      - name: Check bundle syntax
+        run: node --check ai-context-monitor/pake-bundle.google.js
+
+      - name: Version sync
+        run: npm run check:version
+
+      - name: Check tag matches version
+        shell: pwsh
+        run: |
+          $version = (Get-Content src-tauri/tauri.conf.json -Raw | ConvertFrom-Json).version
+          if ($env:TAG -notmatch "^v$([regex]::Escape($version))(-|$)") {
+            throw "tag $env:TAG does not match app version $version"
+          }
+
+      - name: Updater release config (production key required)
+        run: npm run check:updater:release
+
+      - name: Tool tests
+        run: npm test
+
+      - name: Setup Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Rust
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri -> target
+
+      - name: Build MSI and updater signature
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: npx tauri build --bundles msi
+
+      - name: Build latest.json and SHA256SUMS.txt
+        shell: pwsh
+        run: |
+          $channel = if ($env:TAG -match '-') { 'beta' } else { 'stable' }
+          $manifestArgs = @(
+            '--tag', $env:TAG,
+            '--rollout', $env:ROLLOUT,
+            '--channel', $channel,
+            '--notes-out', 'RELEASE_NOTES.md'
+          )
+          if ('${{ inputs.disabled }}' -eq 'true') { $manifestArgs += '--disabled' }
+          node tools/make-update-manifest.mjs @manifestArgs
+
+      - name: Verify manifest and signature
+        shell: pwsh
+        run: |
+          node -e "const m=require('./latest.json'); if(!m.platforms['windows-x86_64'].signature) throw new Error('missing signature'); if(!/^[0-9a-f]{64}$/.test(m.platforms['windows-x86_64'].sha256)) throw new Error('bad sha256'); console.log('latest.json OK', m.version, m.channel, m.rollout, !!m.disabled)"
+          $version = (Get-Content src-tauri/tauri.conf.json -Raw | ConvertFrom-Json).version
+          $msi = Get-ChildItem "src-tauri/target/release/bundle/msi/*_$($version)_x64_en-US.msi" | Select-Object -First 1
+          if (-not $msi) { throw "MSI for version $version not found" }
+          if (-not (Test-Path "$($msi.FullName).sig")) { throw 'missing .sig' }
+
+      - name: Publish GitHub Release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          $version = (Get-Content src-tauri/tauri.conf.json -Raw | ConvertFrom-Json).version
+          $msi = Get-ChildItem "src-tauri/target/release/bundle/msi/*_$($version)_x64_en-US.msi" | Select-Object -First 1
+          if (-not $msi) { throw "MSI for version $version not found" }
+          $assets = @($msi.FullName, "$($msi.FullName).sig", 'latest.json', 'SHA256SUMS.txt')
+          if (gh release view $env:TAG *> $null) {
+            gh release upload $env:TAG @assets --clobber
+          } elseif ($env:TAG -match '-') {
+            gh release create $env:TAG @assets --title $env:TAG --notes-file RELEASE_NOTES.md --prerelease
+          } else {
+            gh release create $env:TAG @assets --title $env:TAG --notes-file RELEASE_NOTES.md
+          }
+          if ($env:TAG -match '-') {
+            if (-not (gh release view updater-beta *> $null)) {
+              gh release create updater-beta --title 'Beta updater channel' --notes 'Rolling beta manifest for the beta update endpoint.' --prerelease
+            }
+            gh release upload updater-beta latest.json --clobber
+          }

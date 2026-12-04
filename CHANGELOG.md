@@ -3,6 +3,40 @@
 Все заметные изменения проекта. Формат — [Keep a Changelog](https://keepachangelog.com/ru/1.1.0/),
 версионирование — [Semantic Versioning](https://semver.org/lang/ru/).
 
+## [Unreleased]
+
+### Добавлено
+
+- Free-mode auto-update: проверка GitHub Releases по HTTPS, окно с release
+  notes, согласие пользователя, прогресс, passive MSI, UAC, ручной fallback
+  и SHA-256. Подпись minisign проверяется до установки; каналы stable/beta,
+  rollout и kill-switch. Контракт — `docs/UPDATER.md`.
+- Ручная проверка обновлений: кнопка «⟳ Обновления приложения» в настройках,
+  `Ctrl+Alt+U` и кнопка в окне обновления.
+
+### Изменено
+
+- Оболочка приложения переведена с Pake CLI на собственный минимальный
+  Tauri 2.12.7 shell (`src-tauri/`). Google-специфика (CSP nonce для
+  srcdoc-настроек, top-frame gate, folwr-recovery, ui-keepalive) сохранена;
+  профиль WebView2, downloads, popups, hotkeys, single instance и window state
+  не менялись.
+- Инъекция бандла теперь выполняется на `document_start`; folwr-recovery
+  остаётся страховкой для медленных стартов.
+
+### Безопасность
+
+- Updater-окно — локальная страница с отдельной capability; удалённая страница
+  не имеет доступа к updater-командам (ACL).
+- Production-конфиг требует HTTPS и production minisign pubkey; релизный CI
+  падает без ключа.
+
+### Ограничения
+
+- Нет Authenticode: Windows показывает «Неизвестный издатель»/SmartScreen.
+  Это принятое ограничение free-mode, а не publisher trust.
+- Полный UAC-сценарий (установка/отмена) проверяется вручную на Windows 10/11.
+
 ## [1.2.5] - 2026-12-04
 
 Обновлён встроенный AI Context Monitor (**2.4.4 → 2.4.5**): внутренняя

@@ -1,0 +1,53 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "Google-AI-Monitor",
+  "version": "1.2.5",
+  "identifier": "com.shtakan.googleaimonitor",
+  "mainBinaryName": "pake-googleaimonitor",
+  "build": {
+    "frontendDist": "../updater-ui"
+  },
+  "app": {
+    "withGlobalTauri": false,
+    "windows": [],
+    "security": {
+      "csp": "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; script-src 'self'; connect-src ipc: http://ipc.localhost"
+    }
+  },
+  "bundle": {
+    "active": true,
+    "targets": [
+      "msi"
+    ],
+    "createUpdaterArtifacts": true,
+    "publisher": "shtakan",
+    "homepage": "https://github.com/shtakan/google-ai-monitor",
+    "icon": [
+      "icons/32x32.png",
+      "icons/128x128.png",
+      "icons/128x128@2x.png",
+      "icons/icon.ico"
+    ],
+    "windows": {
+      "wix": {
+        "language": [
+          "en-US"
+        ],
+        "upgradeCode": "1C20C118-69EF-5D6B-B87E-72ECDC2A4AAA"
+      }
+    }
+  },
+  "plugins": {
+    "updater": {
+      "pubkey": "REPLACE_WITH_PRODUCTION_MINISIGN_PUBLIC_KEY",
+      "endpoints": [
+        "https://github.com/shtakan/google-ai-monitor/releases/latest/download/latest.json"
+      ],
+      "windows": {
+        "installMode": "passive"
+      },
+      "requireSignedVersion": true,
+      "allowDowngrades": false
+    }
+  }
+}
