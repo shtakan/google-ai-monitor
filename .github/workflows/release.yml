@@ -109,7 +109,8 @@ jobs:
           $msi = Get-ChildItem "src-tauri/target/release/bundle/msi/*_$($version)_x64_en-US.msi" | Select-Object -First 1
           if (-not $msi) { throw "MSI for version $version not found" }
           $assets = @($msi.FullName, "$($msi.FullName).sig", 'latest.json', 'SHA256SUMS.txt')
-          if (gh release view $env:TAG *> $null) {
+          gh release view $env:TAG *> $null
+          if ($LASTEXITCODE -eq 0) {
             gh release upload $env:TAG @assets --clobber
           } elseif ($env:TAG -match '-') {
             gh release create $env:TAG @assets --title $env:TAG --notes-file RELEASE_NOTES.md --prerelease
@@ -117,7 +118,8 @@ jobs:
             gh release create $env:TAG @assets --title $env:TAG --notes-file RELEASE_NOTES.md
           }
           if ($env:TAG -match '-') {
-            if (-not (gh release view updater-beta *> $null)) {
+            gh release view updater-beta *> $null
+            if ($LASTEXITCODE -ne 0) {
               gh release create updater-beta --title 'Beta updater channel' --notes 'Rolling beta manifest for the beta update endpoint.' --prerelease
             }
             gh release upload updater-beta latest.json --clobber
