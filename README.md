@@ -33,6 +33,11 @@ previous shell and remains the behavior reference.
 
 ## Updates
 
+> **One-time migration.** Auto-update starts with 1.2.6. If you are on 1.2.5
+> (the Pake build), install `Google-AI-Monitor_1.2.6_x64_en-US.msi` manually once.
+> The WebView2 profile, sign-in and settings are preserved. After that, updates
+> are offered in-app.
+
 - The app checks GitHub Releases over HTTPS 20 seconds after start (non-blocking)
   and offers an update window with release notes, **Download and install** and
   **Later**. Nothing is installed without explicit consent.
