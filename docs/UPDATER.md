@@ -106,7 +106,13 @@ Tauri static-format. Пример:
 - Шаги: 5 % → 25 % → 100 %. Переменная репозитория `UPDATER_ROLLOUT` или
   `workflow_dispatch` (`tag`, `rollout`).
 - Изменение процента без нового релиза: `workflow_dispatch` для существующего
-  тега пересобирает и перезаливает `latest.json`.
+  тега пересобирает и перезаливает `latest.json`. Начиная с 1.2.8 workflow
+  использует `$LASTEXITCODE` и корректно обновляет существующий релиз, а не
+  пытается создать его заново.
+- Для canary без пересборки можно заменить только asset `latest.json`
+  (rollout), сохранив MSI и подпись. После замены
+  `releases/latest/download/latest.json` может отдавать старый манифест
+  ~3 минуты (CDN); URL конкретного тега обновляется сразу.
 - Мониторинг: GitHub Release downloads, issues, логи
   `%APPDATA%\Google-AI-Monitor\updater\updater.log` (только версии/ошибки,
   без URL с параметрами и без пользовательских данных).

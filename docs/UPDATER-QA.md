@@ -27,35 +27,34 @@ Production-проверка опубликованной 1.2.6 — 2026-12-06 (�
 | 19 | Owner install 1.2.6 | поверх Pake 1.2.5 | PASS: AI Mode, вход, настройки, бейдж 14.8 %, `Ctrl+Alt+U` → «последняя версия» |
 | 20 | Production E2E 1.2.6 → 1.2.7 | startup check / `Ctrl+Alt+U`, rollout 100 | PASS: `available` → `update downloaded and signature verified` → passive MSI → UAC → автозапуск 1.2.7 |
 | 21 | Profile preservation after E2E | AI Mode/вход/настройки/бейдж | PASS: профиль `%APPDATA%\Google-AI-Monitor` не пересоздавался |
-| 22 | Zombie main window | закрыть главное окно, затем запустить exe | FAIL в 1.2.7: скрытое updater-окно держит процесс, single-instance не находит `pake`; фикс `903e235` на master, ждёт 1.2.8 |
+| 22 | Zombie main window | закрыть главное окно, затем запустить exe | FAIL в 1.2.7 (скрытое updater-окно держит процесс); PASS в 1.2.8: закрытие завершает процесс, повторный запуск открывает окно (коммит `8196871`) |
+| 23 | Production E2E 1.2.7 → 1.2.8 | startup check, rollout 100 | PASS: `available` → `update downloaded and signature verified` → passive MSI → UAC → автозапуск 1.2.8 |
 
 ## Production release verification (2026-12-06)
 
-- Published: `v1.2.6` и `v1.2.7`; assets MSI + `.sig` + `latest.json` +
-  `SHA256SUMS.txt`.
-- 1.2.7: MSI SHA-256
-  `015652a1685b2d2cbd08813c1ae95cc28ac264fe29e309c0c97c1a30608e1758`
+- Published: `v1.2.6`, `v1.2.7`, `v1.2.8`; assets MSI + `.sig` +
+  `latest.json` + `SHA256SUMS.txt`.
+- 1.2.8: MSI SHA-256
+  `128db709a2dcdb7c4737a579fca8b1f5e0118d95c7835d7f7dcbfe5016c289df`
   (2 822 144 B); minisign проверен production-ключом из `tauri.conf.json`
-  (`ED`, BLAKE2b-512; trusted comment `version:1.2.7`); MSI properties:
-  `ProductVersion=1.2.7`, `UpgradeCode={1C20C118-…}`, `ALLUSERS=1`.
-- `latest.json` 1.2.7, stable, rollout 100 (на время E2E; repository
-  variable `UPDATER_ROLLOUT` остаётся 5).
-- E2E: стартовая проверка → «Доступно обновление» → download
+  (`ED`, BLAKE2b-512; trusted comment `version:1.2.8`); MSI properties:
+  `ProductVersion=1.2.8`, `UpgradeCode={1C20C118-…}`, `ALLUSERS=1`.
+- Canary 1.2.8: 5 % → 25 % → 100 %. `install-id` cohort 95: на 5 % и 25 %
+  обновление было `paused`, на 100 % установилось. Repository variable
+  `UPDATER_ROLLOUT` остаётся 5 для следующего релиза.
+- E2E 1.2.7 → 1.2.8: стартовая проверка → «Доступно обновление» → download
   (`update downloaded and signature verified`) → «Перезапустить и
-  установить» → passive MSI → UAC → автозапуск 1.2.7. AI Mode, вход,
-  настройки и бейдж сохранились. `install-id` cohort 95: при rollout 5
-  обновление было бы paused.
+  установить» → passive MSI → UAC → автозапуск 1.2.8. AI Mode, вход,
+  настройки и бейдж сохранились.
+- Zombie-фикс проверен: закрытие главного окна завершает процесс,
+  повторный запуск открывает окно. Google PASS.
 - UAC на машине владельца не появился (вероятно, elevated shell или
   политика UAC); UAC-cancel остаётся ручной проверкой.
-- Zombie-баг: закрытие главного окна оставляет скрытое updater-окно,
-  процесс жив, single-instance не находит `pake`. Восстановление —
-  kill + запуск. Фикс: `CloseRequested` → `app.exit(0)`, `focus_main`
-  пересоздаёт окно; коммит `903e235` на master, в 1.2.7 не входит.
+- После замены `latest.json` asset `releases/latest/download` отдавал
+  старый манифест ~3 минуты (CDN); tag-specific URL обновлялся сразу.
 
-## Следующий шаг (1.2.8)
+## Следующий шаг
 
-1. Выпустить 1.2.8 с zombie-фиксом и исправленным release workflow;
-   E2E 1.2.7 → 1.2.8.
-2. Canary 1.2.8: 5 % → 25 → 100.
-3. Закрыть ручную матрицу: UAC-cancel на non-elevated машине, Windows 10 x64,
+1. Закрыть ручную матрицу: UAC-cancel на non-elevated машине, Windows 10 x64,
    диск полон, обрыв загрузки, AV/SmartScreen.
+2. Следующий релиз: canary 5 % → 25 → 100 (переменная уже 5).
