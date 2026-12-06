@@ -97,7 +97,7 @@ export function checksumLine(digest, fileName) {
 function changelogNotes(version) {
   const text = readFileSync(join(ROOT, 'CHANGELOG.md'), 'utf8');
   const escaped = version.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-  const match = text.match(new RegExp(`## \\[${escaped}\\]([\\s\\S]*?)(?=\\n## \\[|$)`));
+  const match = text.match(new RegExp(`## \\[${escaped}\\][^\\n]*\\n([\\s\\S]*?)(?=\\n## \\[|$)`));
   if (!match) return `Google-AI-Monitor ${version}. См. CHANGELOG.md.`;
   return match[1].replace(/^\s*\n/, '').trim();
 }
