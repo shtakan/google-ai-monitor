@@ -50,10 +50,15 @@ fn focus_main(app: &AppHandle) {
         let _ = window.unminimize();
         let _ = window.show();
         let _ = window.set_focus();
+        return;
+    }
+    if let Ok(window) = create_main_window(app, true) {
+        let _ = window.show();
+        let _ = window.set_focus();
     }
 }
 
-fn create_main_window(app: &AppHandle) -> tauri::Result<WebviewWindow> {
+fn create_main_window(app: &AppHandle, visible: bool) -> tauri::Result<WebviewWindow> {
     let profile = profile_dir(app)?;
     let app_for_nav = app.clone();
     let app_for_popup = app.clone();
@@ -66,7 +71,7 @@ fn create_main_window(app: &AppHandle) -> tauri::Result<WebviewWindow> {
     .inner_size(1280.0, 820.0)
     .min_inner_size(900.0, 600.0)
     .center()
-    .visible(false)
+    .visible(visible)
     .data_directory(profile)
     .user_agent(USER_AGENT)
     .additional_browser_args(PAKE_BROWSER_ARGS)
@@ -81,6 +86,13 @@ fn create_main_window(app: &AppHandle) -> tauri::Result<WebviewWindow> {
     })
     .on_new_window(move |url, features| open_popup(&app_for_popup, url, features))
     .build()?;
+
+    let app_for_close = app.clone();
+    let _ = window.on_window_event(move |event| {
+        if let tauri::WindowEvent::CloseRequested { .. } = event {
+            app_for_close.exit(0);
+        }
+    });
 
     download::install(&window);
 
@@ -170,7 +182,7 @@ pub fn run() {
             updater::updater_open_manual,
         ])
         .setup(|app| {
-            let window = create_main_window(app.handle())?;
+            let window = create_main_window(app.handle(), false)?;
             let _ = window;
             updater::initialize(app.handle());
             Ok(())
