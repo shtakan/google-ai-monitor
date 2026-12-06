@@ -39,7 +39,7 @@
   },
   "plugins": {
     "updater": {
-      "pubkey": "REPLACE_WITH_PRODUCTION_MINISIGN_PUBLIC_KEY",
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IEFFMzc2NkUxMEFDMTY4MTMKUldRVGFNRUs0V1kzcmhMZTh0VGpiMkIzeGt5V3R4RnhlRXR6T1JCTTFrYUdkTHduRWdPQkNxamcK",
       "endpoints": [
         "https://github.com/shtakan/google-ai-monitor/releases/latest/download/latest.json"
       ],
