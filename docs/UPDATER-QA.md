@@ -30,6 +30,7 @@ Production-проверка опубликованной 1.2.6 — 2026-12-06 (�
 | 22 | Zombie main window | закрыть главное окно, затем запустить exe | FAIL в 1.2.7 (скрытое updater-окно держит процесс); PASS в 1.2.8: закрытие завершает процесс, повторный запуск открывает окно (коммит `8196871`) |
 | 23 | Production E2E 1.2.7 → 1.2.8 | startup check, rollout 100 | PASS: `available` → `update downloaded and signature verified` → passive MSI → UAC → автозапуск 1.2.8 |
 | 24 | Windows 11 x64 | нет машины | TODO |
+| 25 | Release 1.2.9 + bundled 2.4.6 | `check:version`, MSI/minisign/SHA, canary | PASS: 1.2.9, extension 2.4.6, rollout 5 → 25 → 100; E2E не повторялся (только bundled extension) |
 
 ## Production release verification (2026-12-06)
 
@@ -40,6 +41,10 @@ Production-проверка опубликованной 1.2.6 — 2026-12-06 (�
   (2 822 144 B); minisign проверен production-ключом из `tauri.conf.json`
   (`ED`, BLAKE2b-512; trusted comment `version:1.2.8`); MSI properties:
   `ProductVersion=1.2.8`, `UpgradeCode={1C20C118-…}`, `ALLUSERS=1`.
+- 1.2.9: MSI SHA-256
+  `9acdb88d0cda0ee45ff5b198de0f1264be97b53e1cb1133f52d26f8cb69f8ef1`
+  (2 822 144 B); bundled extension 2.4.6; minisign `version:1.2.9`;
+  rollout 5 → 25 → 100; E2E не повторялся.
 - Canary 1.2.8: 5 % → 25 % → 100 %. `install-id` cohort 95: на 5 % и 25 %
   обновление было `paused`, на 100 % установилось. Repository variable
   `UPDATER_ROLLOUT` остаётся 5 для следующего релиза.
@@ -61,3 +66,4 @@ Production-проверка опубликованной 1.2.6 — 2026-12-06 (�
    x64, диск полон, обрыв загрузки, AV/SmartScreen. Windows 10 x64 — PASS
    на текущей машине.
 2. Следующий релиз: canary 5 % → 25 → 100 (переменная уже 5).
+3. AMO/Chrome Web Store 2.4.6 — отправить; desktop 1.2.9 уже везёт 2.4.6.
