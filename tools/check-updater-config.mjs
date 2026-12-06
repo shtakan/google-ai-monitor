@@ -1,4 +1,4 @@
-﻿#!/usr/bin/env node
+#!/usr/bin/env node
 /**
  * Release gate for the free-mode updater configuration.
  * Run with --allow-placeholder for local builds before the owner adds the
