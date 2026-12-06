@@ -1,6 +1,6 @@
 [package]
 name = "pake-googleaimonitor"
-version = "1.2.8"
+version = "1.2.9"
 description = "Google-AI-Monitor desktop shell (Tauri 2, AI Context Monitor built in)"
 authors = ["shtakan"]
 edition = "2021"

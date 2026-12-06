@@ -2653,7 +2653,7 @@ dependencies = [
 
 [[package]]
 name = "pake-googleaimonitor"
-version = "1.2.8"
+version = "1.2.9"
 dependencies = [
  "serde",
  "serde_json",

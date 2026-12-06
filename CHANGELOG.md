@@ -3,6 +3,15 @@
 Все заметные изменения проекта. Формат — [Keep a Changelog](https://keepachangelog.com/ru/1.1.0/),
 версионирование — [Semantic Versioning](https://semver.org/lang/ru/).
 
+## [1.2.9] - 2026-12-06
+
+### Изменено
+
+- Встроенное расширение обновлено до **2.4.6**: диагностическая метрика
+  `applyMs` для Qwen (payload → history emit, только под `aiCmDebug`),
+  восстановленная evidence P1 Qwen/Firefox и dev-зависимости. Runtime-
+  поведение расширения и desktop shell не менялись.
+
 ## [1.2.8] - 2026-12-06
 
 ### Исправлено
