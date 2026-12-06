@@ -1,7 +1,7 @@
 # PROJECT_HANDOFF — Google-AI-Monitor
 
 Базовая версия документа для продолжения работы в будущих сессиях.
-Дата фиксации: 2026-12-06 · Версия: 1.2.6 · **Статус: Tauri 2 shell + free-mode updater; расширение 2.4.5 встроено**.
+Дата фиксации: 2026-12-06 · Версия: 1.2.7 · **Статус: Tauri 2 shell + free-mode updater; расширение 2.4.5 встроено**.
 
 ## 1. Что это
 
@@ -170,7 +170,7 @@ updater-окно изолировано capability. Production UpgradeCode
 Windows 10/11 — ручная матрица. Без production pubkey и GitHub secrets релиз
 блокируется.
 
-**Упаковка 1.2.6.**
+**Упаковка 1.2.7.**
 
 - Встроенное расширение: **2.4.5**.
 - Google-бандл: `ai-context-monitor/pake-bundle.google.js` (~0.62 МБ), `node --check` — OK.
