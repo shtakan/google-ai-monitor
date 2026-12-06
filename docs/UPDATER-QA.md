@@ -18,8 +18,8 @@ Production-проверка опубликованной 1.2.6 — 2026-12-06 (�
 | 10 | Downgrade / rollout / kill-switch | унаследовано от пилота | PASS by design; повторить live |
 | 11 | Remote ACL | CDP на `www.google.com` | PASS: `Command updater_state not allowed by ACL` |
 | 12 | Downloads / profile | blob download + copied profile | PASS: файл в Downloads (18 B); профиль/логин живые |
-| 13 | UAC cancel | интерактивный UAC | MANUAL: updater запускает `msiexec` и закрывает процесс; при отмене UAC остаётся 1.2.6, приложение открывается вручную |
-| 14 | Windows 10/11 x64 | текущая машина — Windows 11 x64 | Win11 PASS (владелец, 1.2.6); Win10 TODO |
+| 13 | UAC cancel | интерактивный UAC | MANUAL: updater запускает `msiexec` и закрывает процесс; при отмене UAC остаётся текущая версия, приложение открывается вручную |
+| 14 | Windows 10 x64 | текущая машина (Windows 10 Pro 19045) | PASS: 1.2.6 → 1.2.7 → 1.2.8 |
 | 15 | Published MSI properties (1.2.6) | `WindowsInstaller.Installer` query по GitHub-ассету | PASS: `ProductName=Google-AI-Monitor`, `ProductVersion=1.2.6`, `UpgradeCode={1C20C118-…}`, `ALLUSERS=1`, publisher `shtakan` |
 | 16 | Published MSI integrity | download + SHA-256 + `SHA256SUMS.txt` | PASS: 2 822 144 B, `19c7f29c…b45a2`, строка sums совпала |
 | 17 | Published minisign signature | production pubkey из `tauri.conf.json` | PASS: key id `1368c10a…`, signed `version:1.2.6`, file + trusted comment OK |
@@ -29,6 +29,7 @@ Production-проверка опубликованной 1.2.6 — 2026-12-06 (�
 | 21 | Profile preservation after E2E | AI Mode/вход/настройки/бейдж | PASS: профиль `%APPDATA%\Google-AI-Monitor` не пересоздавался |
 | 22 | Zombie main window | закрыть главное окно, затем запустить exe | FAIL в 1.2.7 (скрытое updater-окно держит процесс); PASS в 1.2.8: закрытие завершает процесс, повторный запуск открывает окно (коммит `8196871`) |
 | 23 | Production E2E 1.2.7 → 1.2.8 | startup check, rollout 100 | PASS: `available` → `update downloaded and signature verified` → passive MSI → UAC → автозапуск 1.2.8 |
+| 24 | Windows 11 x64 | нет машины | TODO |
 
 ## Production release verification (2026-12-06)
 
@@ -48,13 +49,15 @@ Production-проверка опубликованной 1.2.6 — 2026-12-06 (�
   настройки и бейдж сохранились.
 - Zombie-фикс проверен: закрытие главного окна завершает процесс,
   повторный запуск открывает окно. Google PASS.
-- UAC на машине владельца не появился (вероятно, elevated shell или
-  политика UAC); UAC-cancel остаётся ручной проверкой.
+- UAC на машине владельца не появился (Windows 10 Pro 19045, non-elevated
+  shell; вероятно, политика UAC/auto-elevate). UAC-cancel остаётся ручной
+  проверкой на чистой VM/другом профиле.
 - После замены `latest.json` asset `releases/latest/download` отдавал
   старый манифест ~3 минуты (CDN); tag-specific URL обновлялся сразу.
 
 ## Следующий шаг
 
-1. Закрыть ручную матрицу: UAC-cancel на non-elevated машине, Windows 10 x64,
-   диск полон, обрыв загрузки, AV/SmartScreen.
+1. Закрыть ручную матрицу: UAC-cancel на чистой non-elevated VM, Windows 11
+   x64, диск полон, обрыв загрузки, AV/SmartScreen. Windows 10 x64 — PASS
+   на текущей машине.
 2. Следующий релиз: canary 5 % → 25 → 100 (переменная уже 5).
