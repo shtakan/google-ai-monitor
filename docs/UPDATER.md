@@ -14,6 +14,9 @@
 - `beta` — prerelease-тег `vX.Y.Z-beta.N`; манифест также кладётся в
   rolling-release `updater-beta`, endpoint
   `https://github.com/shtakan/google-ai-monitor/releases/download/updater-beta/latest.json`.
+  Примечание: `scripts/check-version-sync.mjs` сейчас принимает только
+  `X.Y.Z`; для prerelease-версий потребуется отдельное изменение
+  version-sync. Beta-канал в релизном цикле 1.2.6 не упражнялся.
 - Канал хранится в `%APPDATA%\Google-AI-Monitor\updater\channel` (`stable` по
   умолчанию, `beta` — опционально). `AI_CM_UPDATER_CHANNEL` — QA-переключатель.
 
@@ -57,8 +60,10 @@ Tauri static-format. Пример:
 - No-downgrade: `requireSignedVersion=true` привязывает подпись к версии;
   Tauri updater ставит только версию строго выше текущей; MSI MajorUpgrade
   также блокирует downgrade.
-- `installMode=passive`: UAC и прогресс видны; отмена UAC оставляет старую
-  версию, приложение можно запустить снова.
+- `installMode=passive`: UAC и прогресс установщика видны. Updater запускает
+  `msiexec` и завершает процесс до появления UAC; при отмене UAC остаётся
+  текущая версия, автозапуск не происходит — приложение нужно запустить
+  вручную.
 - Профиль WebView2 (`%APPDATA%\Google-AI-Monitor`) вне каталога установки и
   переживает обновление.
 - Authenticode не используется. Windows покажет «Неизвестный издатель» /
