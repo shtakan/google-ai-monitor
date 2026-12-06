@@ -11,14 +11,16 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
-const SEMVER = String.raw`(\d+\.\d+\.\d+)`; // capture group 1
-const SEMVER_EXACT = /^\d+\.\d+\.\d+$/; // anchor validation
+const SEMVER = String.raw`(\d+\.\d+\.\d+)`; // extension: plain X.Y.Z
+const SEMVER_APP = String.raw`(\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?)`; // app: beta allowed
+const SEMVER_EXACT = /^\d+\.\d+\.\d+$/; // extension anchor validation
+const APP_SEMVER_EXACT = /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/; // app anchor validation
 
 const POLYFILL_RE = new RegExp(String.raw`\bversion:\s*['"]${SEMVER}['"]`);
 const DOCS_RE = new RegExp(String.raw`docs_footer_version_label[^>]*>[^<]*<\/span>\s*${SEMVER}`);
-const README_APP_RE = new RegExp(String.raw`Current version:\*\*\s*${SEMVER}`);
+const README_APP_RE = new RegExp(String.raw`Current version:\*\*\s*${SEMVER_APP}`);
 const README_EXT_RE = new RegExp(String.raw`Bundled extension:\*\*\s*${SEMVER}`);
-const README_RU_APP_RE = new RegExp(String.raw`Текущая версия:\*\*\s*${SEMVER}`);
+const README_RU_APP_RE = new RegExp(String.raw`Текущая версия:\*\*\s*${SEMVER_APP}`);
 
 function readText(relPath) {
   try {
@@ -49,17 +51,19 @@ function capture(relPath, pattern, label) {
 function resolveAnchors() {
   const pkg = readJson('package.json');
   const manifest = readJson('ai-context-monitor/manifest.json');
-  const validate = (relPath, value) => {
-    if (typeof value !== 'string' || !SEMVER_EXACT.test(value)) {
-      throw new Error(`${relPath}: version ${JSON.stringify(value)} is not plain X.Y.Z`);
+  const validate = (relPath, value, pattern, label) => {
+    if (typeof value !== 'string' || !pattern.test(value)) {
+      throw new Error(`${relPath}: version ${JSON.stringify(value)} is not ${label}`);
     }
     return value;
   };
   return {
     ctx: { pkg, manifest },
     anchors: {
-      app: { version: validate('package.json', pkg.version), source: 'package.json' },
-      ext: { version: validate('ai-context-monitor/manifest.json', manifest.version),
+      app: { version: validate('package.json', pkg.version, APP_SEMVER_EXACT,
+        'X.Y.Z or X.Y.Z-beta.N'), source: 'package.json' },
+      ext: { version: validate('ai-context-monitor/manifest.json', manifest.version,
+        SEMVER_EXACT, 'plain X.Y.Z'),
         source: 'ai-context-monitor/manifest.json' },
     },
   };
@@ -73,10 +77,10 @@ const POINTS = [
   { kind: 'app', source: 'src-tauri/tauri.conf.json', label: 'src-tauri/tauri.conf.json version',
     read: () => readJson('src-tauri/tauri.conf.json').version },
   { kind: 'app', source: 'src-tauri/Cargo.toml', label: 'src-tauri/Cargo.toml package version',
-    read: () => capture('src-tauri/Cargo.toml', /^version\s*=\s*"(\d+\.\d+\.\d+)"/m, 'package version') },
+    read: () => capture('src-tauri/Cargo.toml', /^version\s*=\s*"(\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?)"/m, 'package version') },
   { kind: 'app', source: 'src-tauri/Cargo.lock', label: 'src-tauri/Cargo.lock package version',
     read: () => capture('src-tauri/Cargo.lock',
-      /name = "pake-googleaimonitor"\r?\nversion = "(\d+\.\d+\.\d+)"/, 'package version') },
+      /name = "pake-googleaimonitor"\r?\nversion = "(\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?)"/, 'package version') },
   { kind: 'app', source: 'package-lock.json', label: 'package-lock.json version',
     read: () => readJson('package-lock.json').version },
   { kind: 'app', source: 'package-lock.json', label: 'package-lock.json packages[""].version',

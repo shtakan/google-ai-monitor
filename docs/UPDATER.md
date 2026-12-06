@@ -14,9 +14,9 @@
 - `beta` — prerelease-тег `vX.Y.Z-beta.N`; манифест также кладётся в
   rolling-release `updater-beta`, endpoint
   `https://github.com/shtakan/google-ai-monitor/releases/download/updater-beta/latest.json`.
-  Примечание: `scripts/check-version-sync.mjs` сейчас принимает только
-  `X.Y.Z`; для prerelease-версий потребуется отдельное изменение
-  version-sync. Beta-канал в релизном цикле 1.2.6 не упражнялся.
+  Примечание: `scripts/check-version-sync.mjs` принимает app-версию
+  `X.Y.Z` и `X.Y.Z-beta.N`; версия расширения остаётся plain `X.Y.Z`.
+  Beta-канал в релизном цикле 1.2.6 не упражнялся.
 - Канал хранится в `%APPDATA%\Google-AI-Monitor\updater\channel` (`stable` по
   умолчанию, `beta` — опционально). `AI_CM_UPDATER_CHANNEL` — QA-переключатель.
 
@@ -104,7 +104,8 @@ Tauri static-format. Пример:
 - Когорта = первые 8 hex install-id mod 100. При `rollout=5` обновление
   видят ~5 % установок; когорта не меняется между запусками.
 - Шаги: 5 % → 25 % → 100 %. Переменная репозитория `UPDATER_ROLLOUT` или
-  `workflow_dispatch` (`tag`, `rollout`).
+  `workflow_dispatch` (`tag`, `rollout`). `workflow_dispatch` по умолчанию
+  ставит 5 %; 100 % — только явный ввод для полного теста.
 - Изменение процента без нового релиза: `workflow_dispatch` для существующего
   тега пересобирает и перезаливает `latest.json`. Начиная с 1.2.8 workflow
   использует `$LASTEXITCODE` и корректно обновляет существующий релиз, а не
