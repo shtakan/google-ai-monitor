@@ -123,13 +123,13 @@ fn take_pending_install(app: &AppHandle) -> Option<PendingInstall> {
 /// The updater exits before msiexec reports anything, so a failed or cancelled
 /// install is invisible to the user. The marker written before install lets the
 /// next start detect that the version did not change and surface the failure.
-fn report_pending_install(app: &AppHandle) {
+fn report_pending_install(app: &AppHandle) -> bool {
     let Some(pending) = take_pending_install(app) else {
-        return;
+        return false;
     };
     let current = current_version(app);
     if version_at_least(&current, &pending.version) {
-        return;
+        return false;
     }
     let message = format!(
         "Обновление {} не установлено: установка была отменена или прервана. Приложение осталось на версии {}.",
@@ -150,10 +150,13 @@ fn report_pending_install(app: &AppHandle) {
         ),
     );
     request_open_window(app);
+    true
 }
 
 pub fn initialize(app: &AppHandle) {
-    report_pending_install(app);
+    if report_pending_install(app) {
+        return;
+    }
     let app_handle = app.clone();
     std::thread::spawn(move || {
         std::thread::sleep(Duration::from_secs(CHECK_DELAY_SECS));

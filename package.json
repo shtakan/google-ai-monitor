@@ -1,6 +1,6 @@
 {
   "name": "google-ai-monitor",
-  "version": "1.2.10",
+  "version": "1.2.11",
   "description": "Google Search AI Mode desktop app (Tauri 2) with AI Context Monitor built in",
   "private": true,
   "scripts": {
