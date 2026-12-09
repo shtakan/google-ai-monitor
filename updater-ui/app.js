@@ -167,6 +167,14 @@ function render(status) {
         primary: { label: 'Проверить снова', run: () => runCheck() },
       });
       break;
+    case 'install_failed':
+      ui.headline.textContent = 'Обновление не установлено';
+      ui.detail.textContent = 'Установка была отменена или прервана. Приложение осталось на текущей версии.';
+      setActions({
+        primary: { label: 'Проверить снова', run: () => runCheck() },
+        secondary: { label: 'Скачать вручную', run: () => runManual() },
+      });
+      break;
     case 'error':
       ui.headline.textContent = 'Не удалось обновить';
       ui.detail.textContent = 'Можно повторить проверку или скачать MSI вручную и проверить SHA-256.';

@@ -24,6 +24,7 @@ const CHECK_DELAY_SECS: u64 = 20;
 const CHECK_TIMEOUT_SECS: u64 = 30;
 const SNOOZE_SECS: u64 = 24 * 60 * 60;
 const LOG_LIMIT_BYTES: u64 = 64 * 1024;
+const PENDING_INSTALL_FILE: &str = "install-pending.json";
 
 #[derive(Debug, Clone, Serialize, Default)]
 #[serde(rename_all = "camelCase")]
@@ -56,6 +57,12 @@ struct Snooze {
     until: u64,
 }
 
+#[derive(Debug, Serialize, Deserialize)]
+struct PendingInstall {
+    version: String,
+    started_at: u64,
+}
+
 fn now_epoch() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -71,7 +78,82 @@ fn manual_url_for_status() -> String {
     RELEASES_URL.to_string()
 }
 
+fn version_parts(value: &str) -> Vec<u64> {
+    value
+        .split('.')
+        .map(|part| part.trim().parse::<u64>().unwrap_or(0))
+        .collect()
+}
+
+fn version_at_least(current: &str, target: &str) -> bool {
+    let mut current = version_parts(current);
+    let mut target = version_parts(target);
+    let len = current.len().max(target.len());
+    current.resize(len, 0);
+    target.resize(len, 0);
+    current >= target
+}
+
+fn pending_install_path(app: &AppHandle) -> Option<PathBuf> {
+    updater_dir(app)
+        .ok()
+        .map(|directory| directory.join(PENDING_INSTALL_FILE))
+}
+
+fn write_pending_install(app: &AppHandle, version: &str) {
+    let Some(path) = pending_install_path(app) else {
+        return;
+    };
+    let payload = PendingInstall {
+        version: version.to_string(),
+        started_at: now_epoch(),
+    };
+    if let Ok(text) = serde_json::to_string(&payload) {
+        let _ = fs::write(path, text);
+    }
+}
+
+fn take_pending_install(app: &AppHandle) -> Option<PendingInstall> {
+    let path = pending_install_path(app)?;
+    let raw = fs::read_to_string(&path).ok()?;
+    let _ = fs::remove_file(&path);
+    serde_json::from_str(&raw).ok()
+}
+
+/// The updater exits before msiexec reports anything, so a failed or cancelled
+/// install is invisible to the user. The marker written before install lets the
+/// next start detect that the version did not change and surface the failure.
+fn report_pending_install(app: &AppHandle) {
+    let Some(pending) = take_pending_install(app) else {
+        return;
+    };
+    let current = current_version(app);
+    if version_at_least(&current, &pending.version) {
+        return;
+    }
+    let message = format!(
+        "Обновление {} не установлено: установка была отменена или прервана. Приложение осталось на версии {}.",
+        pending.version, current
+    );
+    set_status(app, |status| {
+        status.phase = "install_failed".into();
+        status.current_version = current.clone();
+        status.version = Some(pending.version.clone());
+        status.error = Some(message.clone());
+        status.manual_url = manual_url_for_status();
+    });
+    log(
+        app,
+        &format!(
+            "install did not complete: target {} current {} started_at {}",
+            pending.version, current, pending.started_at
+        ),
+    );
+    request_open_window(app);
+}
+
 pub fn initialize(app: &AppHandle) {
+    report_pending_install(app);
     let app_handle = app.clone();
     std::thread::spawn(move || {
         std::thread::sleep(Duration::from_secs(CHECK_DELAY_SECS));
@@ -587,6 +669,10 @@ pub fn updater_install(app: AppHandle) -> Result<(), String> {
             return Err(set_error(&app, message));
         }
     };
+    if let Some(target) = status_snapshot(&app).version {
+        write_pending_install(&app, &target);
+        log(&app, &format!("installing {target} ..."));
+    }
     match update.restart_after_install(true).install(&bytes) {
         Ok(()) => {
             app.restart();
