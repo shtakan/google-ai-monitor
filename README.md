@@ -11,8 +11,8 @@ previous shell and remains the behavior reference.
 - **Extension repository:** [shtakan/ai-context-monitor](https://github.com/shtakan/ai-context-monitor)
 - **Stack:** Tauri 2.12.7 (Rust, WebView2); Node.js builds the injected bundle and updater UI
 - **Platform:** Windows (MSI installer, WebView2 Runtime)
-- **Current version:** 1.2.11 - see [CHANGELOG.md](CHANGELOG.md)
-- **Bundled extension:** 2.4.6 - AI Context Monitor, see [manifest.json](ai-context-monitor/manifest.json)
+- **Current version:** 1.2.12 - see [CHANGELOG.md](CHANGELOG.md)
+- **Bundled extension:** 2.4.7 - AI Context Monitor, see [manifest.json](ai-context-monitor/manifest.json)
 
 ## Installation
 
