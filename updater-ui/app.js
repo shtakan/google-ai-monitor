@@ -30,6 +30,10 @@ let primaryAction = null;
 let secondaryAction = null;
 let pollTimer = null;
 
+function isDiskFull(status) {
+  return /места|disk full|not enough space/i.test(String(status.error || ''));
+}
+
 function formatBytes(value) {
   if (!Number.isFinite(value) || value <= 0) return '0 Б';
   const units = ['Б', 'КБ', 'МБ', 'ГБ'];
@@ -169,7 +173,9 @@ function render(status) {
       break;
     case 'install_failed':
       ui.headline.textContent = 'Обновление не установлено';
-      ui.detail.textContent = 'Установка была отменена или прервана. Приложение осталось на текущей версии.';
+      ui.detail.textContent = isDiskFull(status)
+        ? 'На диске установки недостаточно свободного места. Освободите место и повторите установку.'
+        : 'Установка была отменена или прервана. Приложение осталось на текущей версии.';
       setActions({
         primary: { label: 'Проверить снова', run: () => runCheck() },
         secondary: { label: 'Скачать вручную', run: () => runManual() },
@@ -177,7 +183,9 @@ function render(status) {
       break;
     case 'error':
       ui.headline.textContent = 'Не удалось обновить';
-      ui.detail.textContent = 'Можно повторить проверку или скачать MSI вручную и проверить SHA-256.';
+      ui.detail.textContent = isDiskFull(status)
+        ? 'Освободите место на диске установки и повторите проверку; MSI можно скачать вручную.'
+        : 'Можно повторить проверку или скачать MSI вручную и проверить SHA-256.';
       setActions({
         primary: { label: 'Повторить проверку', run: () => runCheck() },
         secondary: { label: 'Скачать вручную', run: () => runManual() },

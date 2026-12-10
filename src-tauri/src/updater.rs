@@ -25,6 +25,8 @@ const CHECK_TIMEOUT_SECS: u64 = 30;
 const SNOOZE_SECS: u64 = 24 * 60 * 60;
 const LOG_LIMIT_BYTES: u64 = 64 * 1024;
 const PENDING_INSTALL_FILE: &str = "install-pending.json";
+const INSTALL_SPACE_MULTIPLIER: u64 = 3;
+const INSTALL_SPACE_RESERVE_BYTES: u64 = 64 * 1024 * 1024;
 
 #[derive(Debug, Clone, Serialize, Default)]
 #[serde(rename_all = "camelCase")]
@@ -61,6 +63,9 @@ struct Snooze {
 struct PendingInstall {
     version: String,
     started_at: u64,
+    /// Причина неудачной установки, если её удалось зафиксировать до выхода.
+    #[serde(default)]
+    error: Option<String>,
 }
 
 fn now_epoch() -> u64 {
@@ -107,7 +112,26 @@ fn write_pending_install(app: &AppHandle, version: &str) {
     let payload = PendingInstall {
         version: version.to_string(),
         started_at: now_epoch(),
+        error: None,
     };
+    if let Ok(text) = serde_json::to_string(&payload) {
+        let _ = fs::write(path, text);
+    }
+}
+
+/// Дописывает причину в уже созданный marker: следующий старт покажет её
+/// вместо общего «установка отменена или прервана».
+fn set_pending_install_error(app: &AppHandle, message: &str) {
+    let Some(path) = pending_install_path(app) else {
+        return;
+    };
+    let Ok(raw) = fs::read_to_string(&path) else {
+        return;
+    };
+    let Ok(mut payload) = serde_json::from_str::<PendingInstall>(&raw) else {
+        return;
+    };
+    payload.error = Some(message.to_string());
     if let Ok(text) = serde_json::to_string(&payload) {
         let _ = fs::write(path, text);
     }
@@ -131,10 +155,12 @@ fn report_pending_install(app: &AppHandle) -> bool {
     if version_at_least(&current, &pending.version) {
         return false;
     }
-    let message = format!(
-        "Обновление {} не установлено: установка была отменена или прервана. Приложение осталось на версии {}.",
-        pending.version, current
-    );
+    let message = pending.error.clone().unwrap_or_else(|| {
+        format!(
+            "Обновление {} не установлено: установка была отменена или прервана. Приложение осталось на версии {}.",
+            pending.version, current
+        )
+    });
     set_status(app, |status| {
         status.phase = "install_failed".into();
         status.current_version = current.clone();
@@ -656,6 +682,9 @@ pub fn updater_install(app: AppHandle) -> Result<(), String> {
             .clone()
             .ok_or_else(|| "Обновление ещё не загружено".to_string())?
     };
+    if let Err(message) = ensure_install_space(&app, bytes.len() as u64) {
+        return Err(set_error(&app, message));
+    }
     set_status(&app, |status| status.phase = "installing".into());
     let updater = match app.updater_builder().build() {
         Ok(updater) => updater,
@@ -682,6 +711,7 @@ pub fn updater_install(app: AppHandle) -> Result<(), String> {
         }
         Err(error) => {
             let message = friendly_install_error(&error.to_string());
+            set_pending_install_error(&app, &message);
             set_error(&app, message.clone());
             log(&app, &format!("install error: {error}"));
             Err(message)
@@ -737,13 +767,103 @@ fn friendly_download_error(raw: &str) -> String {
 }
 
 fn friendly_install_error(raw: &str) -> String {
-    if raw.contains("1602") || raw.contains("1223") || raw.contains("cancelled") {
+    let lower = raw.to_lowercase();
+    if raw.contains("112")
+        || lower.contains("disk full")
+        || lower.contains("disk_full")
+        || lower.contains("not enough space")
+        || lower.contains("недостаточно места")
+    {
+        "Недостаточно свободного места на диске. Освободите место и повторите установку; MSI можно скачать вручную.".into()
+    } else if raw.contains("1602") || raw.contains("1223") || raw.contains("cancelled") {
         "Установка отменена (UAC или мастер установки). Обновление можно скачать вручную.".into()
     } else if raw.contains("1603") {
         "Установщик завершился с ошибкой 1603. Скачайте MSI вручную и установите его.".into()
     } else {
         format!("Не удалось установить обновление: {raw}")
     }
+}
+
+fn install_target_path() -> Option<PathBuf> {
+    for key in ["ProgramFiles", "ProgramW6432", "SystemRoot"] {
+        if let Some(value) = std::env::var_os(key) {
+            let path = PathBuf::from(value);
+            if path.is_dir() {
+                return Some(path);
+            }
+        }
+    }
+    None
+}
+
+#[cfg(windows)]
+fn available_space(path: &std::path::Path) -> Option<u64> {
+    use std::os::windows::ffi::OsStrExt;
+    let wide: Vec<u16> = path.as_os_str().encode_wide().chain(std::iter::once(0)).collect();
+    let mut free: u64 = 0;
+    let ok = unsafe {
+        windows_sys::Win32::Storage::FileSystem::GetDiskFreeSpaceExW(
+            wide.as_ptr(),
+            &mut free,
+            std::ptr::null_mut(),
+            std::ptr::null_mut(),
+        )
+    };
+    (ok != 0).then_some(free)
+}
+
+#[cfg(not(windows))]
+fn available_space(_path: &std::path::Path) -> Option<u64> {
+    None
+}
+
+fn required_install_space(msi_bytes: u64) -> u64 {
+    msi_bytes
+        .saturating_mul(INSTALL_SPACE_MULTIPLIER)
+        .saturating_add(INSTALL_SPACE_RESERVE_BYTES)
+}
+
+fn megabytes(bytes: u64) -> u64 {
+    bytes.saturating_add(1024 * 1024 - 1) / (1024 * 1024)
+}
+
+/// Preflight: не запускаем MSI, если на диске установки заведомо не хватит
+/// места. Это единственный случай, когда откат установки был молчаливым:
+/// msiexec возвращал управление уже после rollback, и marker не содержал причины.
+fn ensure_install_space(app: &AppHandle, msi_bytes: u64) -> Result<(), String> {
+    let Some(target) = install_target_path() else {
+        return Ok(());
+    };
+    let available = match available_space(&target) {
+        Some(value) => value,
+        None => {
+            log(
+                app,
+                &format!(
+                    "install preflight skipped: available_space({}) unavailable",
+                    target.display()
+                ),
+            );
+            return Ok(());
+        }
+    };
+    let required = required_install_space(msi_bytes);
+    if available >= required {
+        return Ok(());
+    }
+    let message = format!(
+        "Недостаточно свободного места для установки обновления: нужно примерно {} МБ, свободно {} МБ. Освободите место и повторите; MSI можно скачать вручную.",
+        megabytes(required),
+        megabytes(available)
+    );
+    log(
+        app,
+        &format!(
+            "install blocked by disk space: free={available} required={required} target={}",
+            target.display()
+        ),
+    );
+    Err(message)
 }
 
 fn hex_sha256(bytes: &[u8]) -> String {
@@ -785,5 +905,38 @@ mod tests {
         assert!(friendly_download_error("signature verification failed").contains("Подпись"));
         assert!(friendly_install_error("msiexec failed with 1602").contains("UAC"));
         assert!(friendly_install_error("cancelled by user").contains("UAC"));
+    }
+
+    #[test]
+    fn friendly_errors_cover_disk_full() {
+        assert!(friendly_install_error("msiexec failed with 112").contains("места"));
+        assert!(friendly_install_error("ERROR_DISK_FULL").contains("места"));
+        assert!(friendly_install_error("There is not enough space on the disk").contains("места"));
+    }
+
+    #[test]
+    fn pending_install_accepts_legacy_payload_and_keeps_reason() {
+        let legacy: PendingInstall =
+            serde_json::from_str(r#"{"version":"1.3.12","started_at":1}"#).unwrap();
+        assert!(legacy.error.is_none());
+
+        let failed: PendingInstall = serde_json::from_str(
+            r#"{"version":"1.3.12","started_at":1,"error":"Недостаточно места"}"#,
+        )
+        .unwrap();
+        assert_eq!(failed.error.as_deref(), Some("Недостаточно места"));
+    }
+
+    #[test]
+    fn install_space_requirement_has_reserve() {
+        assert_eq!(required_install_space(0), INSTALL_SPACE_RESERVE_BYTES);
+        assert_eq!(
+            required_install_space(10 * 1024 * 1024),
+            30 * 1024 * 1024 + INSTALL_SPACE_RESERVE_BYTES
+        );
+        assert_eq!(megabytes(0), 0);
+        assert_eq!(megabytes(1), 1);
+        assert_eq!(megabytes(1024 * 1024), 1);
+        assert_eq!(megabytes(1024 * 1024 + 1), 2);
     }
 }
