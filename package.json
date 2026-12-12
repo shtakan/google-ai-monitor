@@ -11,7 +11,7 @@
     "check:updater:release": "node tools/check-updater-config.mjs",
     "release:manifest": "node tools/make-update-manifest.mjs",
     "lint": "eslint .",
-    "test": "node --test tools/tests/update-manifest.test.mjs",
+    "test": "node --test tools/tests/update-manifest.test.mjs tools/tests/promote-rollout.test.mjs",
     "tauri:dev": "tauri dev",
     "tauri:build": "tauri build --bundles msi"
   },

@@ -1,0 +1,69 @@
+name: Rollout
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Existing release tag (for example v1.2.13)'
+        required: true
+      rollout:
+        description: 'Rollout percent (0..100); 0 is a kill-switch'
+        required: true
+        default: '25'
+      disabled:
+        description: 'Publish a kill-switch manifest (disabled=true)'
+        type: boolean
+        required: false
+        default: false
+
+permissions:
+  contents: write
+
+jobs:
+  promote:
+    runs-on: windows-latest
+    env:
+      TAG: ${{ inputs.tag }}
+      ROLLOUT: ${{ inputs.rollout }}
+      DISABLED: ${{ inputs.disabled }}
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup Node 20
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - name: Download current manifest and checksums
+        shell: pwsh
+        run: |
+          gh release download $env:TAG --pattern latest.json --pattern SHA256SUMS.txt --dir . --clobber
+
+      - name: Promote rollout (no rebuild)
+        shell: pwsh
+        run: |
+          $promoteArgs = @(
+            '--manifest', 'latest.json',
+            '--out', 'latest.json',
+            '--rollout', $env:ROLLOUT,
+            '--tag', $env:TAG,
+            '--sums', 'SHA256SUMS.txt'
+          )
+          if ($env:DISABLED -eq 'true') { $promoteArgs += '--disabled' }
+          node tools/promote-rollout.mjs @promoteArgs
+
+      - name: Verify promoted manifest and assets
+        shell: pwsh
+        run: |
+          node -e "const m=require('./latest.json'); const p=m.platforms['windows-x86_64']; if(m.rollout!==Number(process.env.ROLLOUT)) throw new Error('rollout mismatch'); if((m.disabled===true)!==(process.env.DISABLED==='true')) throw new Error('disabled mismatch'); if(!p.signature||!p.sha256||!p.url) throw new Error('platform fields missing'); console.log('latest.json OK', m.version, m.channel, m.rollout, !!m.disabled);"
+          $names = gh release view $env:TAG --json assets --jq '.assets[].name'
+          $msi = ((Get-Content SHA256SUMS.txt -Raw).Trim() -split '\s+')[1]
+          if ($names -notcontains $msi) { throw "MSI asset missing: $msi" }
+          if ($names -notcontains "$msi.sig") { throw "signature asset missing: $msi.sig" }
+
+      - name: Publish manifest
+        shell: pwsh
+        run: |
+          gh release upload $env:TAG latest.json --clobber
+          if ($env:TAG -match '-') { gh release upload updater-beta latest.json --clobber }

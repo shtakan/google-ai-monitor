@@ -150,13 +150,15 @@ function render(status) {
         primary: { label: 'Проверить снова', run: () => runCheck() },
       });
       break;
-    case 'paused':
+    case 'paused': {
+      const wave = typeof status.rollout === 'number' ? ` (${status.rollout}%)` : '';
       ui.headline.textContent = 'Обновление пока недоступно';
-      ui.detail.textContent = 'Идёт поэтапный выпуск. Повторная проверка позже или ручная установка с GitHub Release.';
+      ui.detail.textContent = `Поэтапный выпуск: эта установка не входит в текущую волну${wave}. Проверьте позже — волна расширится — или установите вручную с GitHub Release.`;
       setActions({
         primary: { label: 'Проверить снова', run: () => runCheck() },
       });
       break;
+    }
     case 'disabled':
       ui.headline.textContent = 'Обновления временно отключены';
       ui.detail.textContent = 'Издатель приостановил рассылку. Ручная установка доступна на GitHub Releases.';
