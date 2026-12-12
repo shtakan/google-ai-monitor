@@ -1,9 +1,9 @@
 // build-pake-bundle.js
 // Собирает Google Search AI (udm=50) бандл для Pake/Electron-инъекции
 // в правильном порядке.
-// Порядок взят 1:1 из ai-context-monitor/background.js
-// (chrome.scripting.registerContentScripts, id "ai-cm-google-search-intercept",
-// runAt document_start, world MAIN).
+// Порядок приходит из ai-context-monitor/pake-main-world.json — его генерирует
+// tools/sync-desktop-apps.mjs из core/platforms/registry.json (тот же порядок,
+// что у chrome.scripting.registerContentScripts, runAt document_start, world MAIN).
 //
 // Использование:
 //   node build-pake-bundle.js
@@ -27,25 +27,36 @@ const outFile = outArg !== -1 && args[outArg + 1]
   ? path.resolve(args[outArg + 1])
   : path.join(extDir, 'pake-bundle.google.js');
 
-// Точный порядок из background.js (js[] registration "ai-cm-google-search-intercept").
-const MAIN_WORLD_FILES = [
-  'utils/debug.js',
-  'utils/google-search-folwr-parser.js',
-  // 2.2.0: intercept-common встроен в core/google-search/intercept.js,
-  // отдельного файла в поставке больше нет.
-  'core/google-search/intercept.js',
-];
-
-// Страховка от регрессии: новый core/google-*.js, добавленный в расширение,
-// но забытый в списке выше, молча выпадет из бандла.
-const missingMainWorld = fs.readdirSync(path.join(extDir, 'core', 'google-search'))
-  .filter((name) => /\.js$/.test(name))
-  .filter((name) => !MAIN_WORLD_FILES.includes('core/google-search/' + name));
-if (missingMainWorld.length) {
+// Порядок MAIN-world файлов генерируется из core/platforms/registry.json
+// (tools/sync-desktop-apps.mjs) и лежит рядом с бандлом.
+const MAIN_WORLD_MANIFEST = path.join(extDir, 'pake-main-world.json');
+if (!fs.existsSync(MAIN_WORLD_MANIFEST)) {
   throw new Error(
-    'В MAIN_WORLD_FILES не включены модули: ' + missingMainWorld.join(', ') +
-    '. Добавьте их в правильном порядке (до core/google-search/intercept.js).'
+    'Не найден ai-context-monitor/pake-main-world.json. Запустите ' +
+    '`node tools/sync-desktop-apps.mjs` в репозитории ai-context-monitor и ' +
+    'закоммитьте сгенерированный файл.'
   );
+}
+let mainWorld;
+try {
+  mainWorld = JSON.parse(fs.readFileSync(MAIN_WORLD_MANIFEST, 'utf8'));
+} catch (e) {
+  throw new Error('Не удалось прочитать ai-context-monitor/pake-main-world.json: ' + e.message);
+}
+if (!mainWorld || mainWorld.platform !== 'google-search') {
+  throw new Error('pake-main-world.json: ожидается platform "google-search", получено "' +
+    (mainWorld && mainWorld.platform) + '"');
+}
+if (!Array.isArray(mainWorld.scripts) || mainWorld.scripts.length === 0) {
+  throw new Error('pake-main-world.json: scripts[] пуст');
+}
+const MAIN_WORLD_FILES = mainWorld.scripts;
+
+// Guard: каждый файл из сгенерированного списка обязан существовать — иначе
+// registry и поставка разъехались, и модуль молча выпадет из бандла.
+const missingFiles = MAIN_WORLD_FILES.filter((rel) => !fs.existsSync(path.join(extDir, rel)));
+if (missingFiles.length) {
+  throw new Error('В pake-main-world.json указаны отсутствующие файлы: ' + missingFiles.join(', '));
 }
 
 const UI_FILES = ['content.js'];
