@@ -1,5 +1,5 @@
 // =============================================================================
-// core/deepseek-ingest.js — Step D.8 (декомпозиция core/deepseek-intercept.js).
+// core/deepseek/deepseek-ingest.js — Step D.8 (декомпозиция core/deepseek/deepseek-intercept.js).
 // K5: INGEST (СЕКЦИЯ 8 ядра, строки 340-614 HEAD 2623b3a, 275 строк) — приёмка
 // авторитетного сетевого снимка history_messages: Map<message_id,msg>, восстановление
 // активной цепочки (buildActiveChain, ловушка №1), v6-детектор усечения цепочки с
@@ -11,9 +11,9 @@
 // фиксация снимка сети (netSnapshotAt/netTurnIds), вердикт полноты histCompletion,
 // единая публикация базы (emitBaseSnapshot) и однократный диагностический дамп.
 //
-// Кластер вынесен по образцу шагов D.1 (core/deepseek-diag.js), D.2
-// (core/deepseek-netsync.js), D.3 (core/deepseek-refetch.js), D.4 (core/deepseek-parse.js),
-// D.5 (core/deepseek-conv.js), D.6 (core/deepseek-emit.js) и D.7 (core/deepseek-net.js).
+// Кластер вынесен по образцу шагов D.1 (core/deepseek/deepseek-diag.js), D.2
+// (core/deepseek/deepseek-netsync.js), D.3 (core/deepseek/deepseek-refetch.js), D.4 (core/deepseek/deepseek-parse.js),
+// D.5 (core/deepseek/deepseek-conv.js), D.6 (core/deepseek/deepseek-emit.js) и D.7 (core/deepseek/deepseek-net.js).
 // Раньше все части жили в ОДНОМ IIFE, поэтому кластер обращался к состоянию ядра по
 // именам. Теперь у модуля свой IIFE, и зависимости ядра приходят через __bind(deps).
 //
@@ -28,7 +28,7 @@
 //     (ingestHistory читает ingestMode → ReferenceError: ingestMode is not defined).
 //   • ЦЕНА with ЗДЕСЬ НЕ ГОРЯЧАЯ (урок D.1). Перебайтовых циклов у K5 нет вовсе: вся
 //     перебайтовая работа O-18 — кольцо сырых ответов и FNV-хеш — живёт в PURE-зоне
-//     core/deepseek-diag.js (шаг D.1) и вызывается отсюда форвардером diagHistRecord,
+//     core/deepseek/deepseek-diag.js (шаг D.1) и вызывается отсюда форвардером diagHistRecord,
 //     то есть динамический резолв приходится на ВЫЗОВ, а не на байт тела ответа.
 //     Собственные циклы K5 идут ПО ХОДАМ истории (единицы-десятки итераций): сборка
 //     messagesById (371-376), обход активной цепочки (495-542), netTurnIds (562-564) и
@@ -78,10 +78,10 @@
 // форвардеры D.4, emitBaseSnapshot — форвардер D.6. Итого 15 fn.
 //
 // Порядок подключения (core/background.js, registerSafe 'ai-cm-deepseek-intercept-v10',
-// document_start, world MAIN): utils/debug.ts -> core/deepseek-diag.js ->
-// core/deepseek-netsync.js -> core/deepseek-refetch.js -> core/deepseek-parse.js ->
-// core/deepseek-conv.js -> core/deepseek-emit.js -> core/deepseek-net.js -> ЭТОТ ФАЙЛ ->
-// core/deepseek-intercept.js. До связки на window.AiCmDeepseekIngest лежит только __bind;
+// document_start, world MAIN): utils/debug.ts -> core/deepseek/deepseek-diag.js ->
+// core/deepseek/deepseek-netsync.js -> core/deepseek/deepseek-refetch.js -> core/deepseek/deepseek-parse.js ->
+// core/deepseek/deepseek-conv.js -> core/deepseek/deepseek-emit.js -> core/deepseek/deepseek-net.js -> ЭТОТ ФАЙЛ ->
+// core/deepseek/deepseek-intercept.js. До связки на window.AiCmDeepseekIngest лежит только __bind;
 // после связки Fn заполнен ровно одним телом (ingestHistory), а ядро раздаёт его
 // форвардером по прежнему имени (function declaration, хойстится: fn-передачи
 // `ingestHistory: ingestHistory` в контрактах D.2 (приёмка экспортного снимка),
@@ -92,7 +92,7 @@
 (function () {
   if (typeof window !== 'undefined' && window.AiCmDeepseekIngest) return;
 
-  // Зависимости ядра. Заполняется один раз через __bind(...) из core/deepseek-intercept.js.
+  // Зависимости ядра. Заполняется один раз через __bind(...) из core/deepseek/deepseek-intercept.js.
   var D = null;
   var Fn = {};
 
@@ -160,7 +160,7 @@
       if (!chain.length && chatMessages.length === 0 && !baseEmptyAuthoritative && !historyRefetchDone && !exportSync) {
         historyRefetchDone = true;
         diagMark('ingest-branch-MERGE-refetch', { chainLen: 0, chatMessages: 0 });   // O-18 (ИЗМЕРЕНИЕ)
-        console.log('[deepseek-intercept] пустой кеш (MERGE) без авторитетной пустоты → тихий дозапрос полной истории (без cache_version)');
+        aiCmDsIngestLog('[deepseek-intercept] пустой кеш (MERGE) без авторитетной пустоты → тихий дозапрос полной истории (без cache_version)');
         refetchFullHistory(lastHistoryUrl, lastAuthHeaders, currentConvId);
         return;
       }
@@ -181,7 +181,7 @@
           histCompletion.reachedRoot = false;
           histCompletion.historyComplete = true;
           histCompletion.baseEmpty = true;
-          console.log('[deepseek-intercept] ✓ база пустая и авторитетная (чат без ходов): история ПОЛНАЯ по сети (0 ходов)');
+          aiCmDsIngestLog('[deepseek-intercept] ✓ база пустая и авторитетная (чат без ходов): история ПОЛНАЯ по сети (0 ходов)');
           // Поверх уже собранных live-ходов (дозапрос пришёл после первого обмена) полноту
           // 0→1 надо отдать content.js СРАЗУ: пустой снимок он игнорирует (`!detail.text`),
           // а следующий непустой EMIT может прийти нескоро — и экспорт ушёл бы по 60s-таймауту.
@@ -210,7 +210,7 @@
         // O-18 (ИЗМЕРЕНИЕ): ветка «цепочка оборвана → дозапрос».
         diagMark('ingest-branch-TRUNCATED-refetch', { chainLen: chain.length, chatMessages: chatMessages.length });
         // НЕ помечаем loggedHistory = true — лог и диагностический дамп сработают на полной истории
-        console.log('[deepseek-intercept] кеш усечён (цепочка оборвана) → тихий дозапрос полной истории (без cache_version)');
+        aiCmDsIngestLog('[deepseek-intercept] кеш усечён (цепочка оборвана) → тихий дозапрос полной истории (без cache_version)');
         refetchFullHistory(lastHistoryUrl, lastAuthHeaders, currentConvId);
         return; // не обрабатываем усечённый ответ — ждём полный (собранные live-ходы сохранены)
       }
@@ -220,7 +220,7 @@
       if (truncated && exportSync) {
         exportSyncTruncated = true;
         diagMark('ingest-branch-TRUNCATED-export-sync', { chainLen: chain.length, chatMessages: chatMessages.length });
-        console.log('[deepseek-intercept] экспорт: сетевой снимок усечён (цепочка оборвана) → база не тронута, прежний live-путь');
+        aiCmDsIngestLog('[deepseek-intercept] экспорт: сетевой снимок усечён (цепочка оборвана) → база не тронута, прежний live-путь');
         return;
       }
 
@@ -377,7 +377,7 @@
       var em = emitBaseSnapshot(lastAccumulated, chatMode);
       if (!loggedHistory) {
         loggedHistory = true;
-        console.log('[deepseek-intercept] ✓ история загружена: ходов=' + em.count +
+        aiCmDsIngestLog('[deepseek-intercept] ✓ история загружена: ходов=' + em.count +
           ', символов=' + em.textLen + ', модель=' + (em.lastModel || '?') +
           ', serverTokens=' + lastAccumulated +
           (lastAccumulated > 0 ? ' (' + Math.round(lastAccumulated / MODEL_WINDOW_DEFAULT * 1000) / 10 + '%)' : '') +
@@ -413,3 +413,11 @@
   if (typeof window !== 'undefined') window.AiCmDeepseekIngest = Fn;
   if (typeof module !== 'undefined' && module.exports) module.exports = Fn;
 }());
+
+// Гейт MAIN-диагностики: под aiCmDebug/«Подробными логами»
+// делает печать aiCmPageLog (utils/debug.js приходит первым в js[]); в песочницах
+// тестов без него — прежний console.log. Своих catch нет: aiCmPageLog не бросает.
+function aiCmDsIngestLog() {
+  if (typeof aiCmPageLog === 'function') aiCmPageLog.apply(null, arguments);
+  else console.log.apply(console, arguments);
+}

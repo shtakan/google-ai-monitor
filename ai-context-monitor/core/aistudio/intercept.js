@@ -562,7 +562,7 @@
     var sig = String(url || "") + "|" + historySig(msgs);
     if (sig === lastHistorySig) return;
     lastHistorySig = sig;
-    console.log(LOG_TAG + " history loaded msgs=" + msgs.length);
+    aiCmAsLog(LOG_TAG + " history loaded msgs=" + msgs.length);
     emit({ kind: "history", msgs, count: msgs.length, url });
   }
   function handleRequest(url, text) {
@@ -784,7 +784,7 @@
     soft(eRouteInstall, "aistudio-intercept:route-install");
   }
   if (debugGateOn()) {
-    console.log(LOG_TAG + " hooks installed fetch=" + (typeof window.fetch === "function" ? "wrapped" : "absent") + " xhr=" + (typeof window.XMLHttpRequest === "function" ? "wrapped" : "absent"));
+    aiCmAsLog(LOG_TAG + " hooks installed fetch=" + (typeof window.fetch === "function" ? "wrapped" : "absent") + " xhr=" + (typeof window.XMLHttpRequest === "function" ? "wrapped" : "absent"));
   }
   window.AiCmAistudioIntercept = {
     version: 5,
@@ -829,3 +829,7 @@
     }
   };
 })();
+function aiCmAsLog(...args) {
+  if (typeof aiCmPageLog === "function") aiCmPageLog(...args);
+  else console.log(...args);
+}

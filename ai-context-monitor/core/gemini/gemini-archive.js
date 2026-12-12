@@ -1,5 +1,5 @@
 /**
- * core/gemini-archive.js — кластер архива (первый ярус полноты) Gemini (Phase 3 step 13.2).
+ * core/gemini/gemini-archive.js — кластер архива (первый ярус полноты) Gemini (Phase 3 step 13.2).
  *
  * ЧТО ЗДЕСЬ. Восемь функций первого яруса и три слушателя, которые его питают:
  * приём нормализованных ходов архива от content.js (ai-cm-archive-restore) со
@@ -13,7 +13,7 @@
  * функции ядра; при этом сами восемь функций кластера зовут друг друга ВНУТРИ модуля.
  * Логика архива больше не размазана по двум тысячам строк ядра.
  *
- * СВЯЗКА. Ядро зовёт window.AiCmGeminiArchive.__bind({...}) из core/gemini-intercept.js;
+ * СВЯЗКА. Ядро зовёт window.AiCmGeminiArchive.__bind({...}) из core/gemini/gemini-intercept.js;
  * состав объекта связи — tools/archive-bind-contract.js: 11 функций значением, 8 имён
  * только на чтение и 3 — с геттером и сеттером. Обратно модуль отдаёт 5 функций
  * (см. Api в конце файла).
@@ -36,10 +36,10 @@
  * не тронуты — они резолвятся внутри модуля.
  *
  * ПОРЯДОК ПОДКЛЮЧЕНИЯ. utils/debug.ts, utils/gemini-batchexecute-parser.ts,
- * utils/gemini-intercept-logic.js, core/gemini-hidden-scroll.js, core/gemini-diag.js,
- * core/gemini-rpc.js, core/gemini-parse.js, core/gemini-sse.js,
- * core/pagination/pagination.js, core/gemini-loader-scroll.js, core/gemini-ingest.js,
- * core/gemini-overlay.js, ЭТОТ ФАЙЛ, core/gemini-intercept.js — см. js[] в
+ * utils/gemini-intercept-logic.js, core/gemini/gemini-hidden-scroll.js, core/gemini/gemini-diag.js,
+ * core/gemini/gemini-rpc.js, core/gemini/gemini-parse.js, core/gemini/gemini-sse.js,
+ * core/pagination/pagination.js, core/gemini/gemini-loader-scroll.js, core/gemini/gemini-ingest.js,
+ * core/gemini/gemini-overlay.js, ЭТОТ ФАЙЛ, core/gemini/gemini-intercept.js — см. js[] в
  * core/background.js (id -v10: MV3 не перечитывает js[] под уже зарегистрированным id,
  * поэтому при добавлении файла id обязан смениться, иначе модуль не доедет до профилей
  * с прежним id, а без модуля архивный ярус недоступен целиком: каждая функция-форвардер
@@ -55,7 +55,7 @@
  */
 (function () {
   if (typeof window !== 'undefined' && window.AiCmGeminiArchive) return;
-  // Зависимости ядра. Заполняется один раз через __bind(...) из core/gemini-intercept.js.
+  // Зависимости ядра. Заполняется один раз через __bind(...) из core/gemini/gemini-intercept.js.
   var D = null;
   function __bind(d) { D = d; }
 
@@ -340,6 +340,22 @@
       return;
     }
 
+    // D2: до мерджа ставим восстановленные вложения в files-модуль по ключам своих
+    // ходов. Секции в тексте сняты sanitizeRestoredTurn; эмиссия внутри мерджа
+    // пересоберёт их из refs — без накопления и без чужих [IMAGE:]/[FILE:].
+    try {
+      var restoreFilesApi = (typeof window !== 'undefined') ? window.AiCmGeminiFiles : null;
+      if (restoreFilesApi && typeof restoreFilesApi.gfEnqueueTurnFiles === 'function') {
+        for (var rfi = 0; rfi < restoredTurns.length; rfi++) {
+          var rft = restoredTurns[rfi];
+          if (!rft || !rft.id || !Array.isArray(rft.files)) continue;
+          var rfe = D.turnsMap[rft.id];
+          if (rfe && rfe.pageMode !== 'restored') continue; // сеть авторитетна
+          restoreFilesApi.gfEnqueueTurnFiles(restoredConvId, String(rft.id), rft.files);
+        }
+      }
+    } catch (eRestoreFiles) { swallowSoft(eRestoreFiles, 'gemini:restore-files'); }
+
     // v77: high-water-mark защита на уровне source — живые ходы сети НЕ перезатираются
     // (mergeRestoredTurns дедуплицирует по id и дополняет недостающие, не удаляя базу).
     D.mergeRestoredTurns(restoredTurns);
@@ -347,6 +363,19 @@
     D.refreshMinOrderTracking('restored'); // v73: tape-добавления старших ходов инвалидируют scroll-proof
     D.noteBaseCountChange(); // v74
     D.tapeWasUsedInThisColdStart = true; // v62: лента кэша принята в ЭТОМ холодном старте — confirmed-by-scroll разрешён
+    // D1 (SPA/restore): лента пишется ТОЛЬКО при baseComplete (content.ts v33), значит
+    // восстановленная лента уже доказывает полноту базы. Без этого флага возврат в чат
+    // через сайдбар давал partial/LOW CONFIDENCE даже при целых ходах и секциях файлов.
+    if (restoredTurns.length > 0 && D.historyFullByQuiet !== true) {
+      D.historyFullByQuiet = true;
+      D.reachedStart = true;
+      debugLog('log', '[AI CM][completeness] oracle=complete reason=tape-complete convId=' + (current || '(none)'));
+      // Флаг поставлен ПОСЛЕ последней эмиссии — пересобираем базу, иначе экспорт
+      // до следующего сетевого события останется partial/LOW CONFIDENCE.
+      try {
+        if (typeof D.emitBaseSnapshot === 'function') D.emitBaseSnapshot();
+      } catch (eTapeEmit) { swallowSoft(eTapeEmit, 'gemini:tape-complete-emit'); }
+    }
     // v61diag: усиленный tape-restore лог (лента принята и влита)
     (function () {
       var fe = D.aiCmDiagTurnEdge(restoredTurns, 'first');

@@ -9,7 +9,7 @@
 //   node build-pake-bundle.js
 //   node build-pake-bundle.js --out pake-bundle.google.js
 //
-// Почему это важно: в 2.2.0 core/google-search-intercept.js несёт встроенные
+// Почему это важно: в 2.2.0 core/google-search/intercept.js несёт встроенные
 // helper-функции (intercept-common больше не отдельный файл) и использует
 // только window.parseGoogleFolwrOpen / window.GoogleFolwrUtils из
 // utils/google-search-folwr-parser.js. Если порядок нарушить, перехватчик
@@ -31,20 +31,20 @@ const outFile = outArg !== -1 && args[outArg + 1]
 const MAIN_WORLD_FILES = [
   'utils/debug.js',
   'utils/google-search-folwr-parser.js',
-  // 2.2.0: intercept-common встроен в core/google-search-intercept.js,
+  // 2.2.0: intercept-common встроен в core/google-search/intercept.js,
   // отдельного файла в поставке больше нет.
-  'core/google-search-intercept.js',
+  'core/google-search/intercept.js',
 ];
 
 // Страховка от регрессии: новый core/google-*.js, добавленный в расширение,
 // но забытый в списке выше, молча выпадет из бандла.
-const missingMainWorld = fs.readdirSync(path.join(extDir, 'core'))
-  .filter((name) => /^google-.*\.js$/.test(name))
-  .filter((name) => !MAIN_WORLD_FILES.includes('core/' + name));
+const missingMainWorld = fs.readdirSync(path.join(extDir, 'core', 'google-search'))
+  .filter((name) => /\.js$/.test(name))
+  .filter((name) => !MAIN_WORLD_FILES.includes('core/google-search/' + name));
 if (missingMainWorld.length) {
   throw new Error(
     'В MAIN_WORLD_FILES не включены модули: ' + missingMainWorld.join(', ') +
-    '. Добавьте их в правильном порядке (до core/google-search-intercept.js).'
+    '. Добавьте их в правильном порядке (до core/google-search/intercept.js).'
   );
 }
 
@@ -488,4 +488,4 @@ if (errors.length) {
   console.error('ОШИБКА ПОРЯДКА:\n - ' + errors.join('\n - '));
   process.exit(1);
 }
-console.log('OK: Google Search AI модули объявлены до core/google-search-intercept.js');
+console.log('OK: Google Search AI модули объявлены до core/google-search/intercept.js');

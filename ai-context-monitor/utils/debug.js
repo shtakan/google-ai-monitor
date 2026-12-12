@@ -30,6 +30,7 @@ var __aiCmDebugClassic = (() => {
     aiCmDiagOn: () => aiCmDiagOn,
     aiCmDiagStack: () => aiCmDiagStack,
     aiCmDiagWarn: () => aiCmDiagWarn,
+    aiCmPageLog: () => aiCmPageLog,
     debugLog: () => debugLog,
     swallow: () => swallow,
     swallowSoft: () => swallowSoft
@@ -268,6 +269,17 @@ var __aiCmDebugClassic = (() => {
     if (typeof window !== "undefined") window.__aiCmSwallowSoft = swallowSoft;
   } catch (eSoftExport) {
     __aiCmPushLogRing("[swallow-soft-export] " + eSoftExport);
+  }
+  function aiCmPageLog(...args) {
+    try {
+      if (typeof aiCmDiagOn !== "function" || !aiCmDiagOn()) return;
+    } catch (eGate) {
+      return;
+    }
+    try {
+      console.log(...args);
+    } catch (ePrint) {
+    }
   }
   return __toCommonJS(stdin_exports);
 })();

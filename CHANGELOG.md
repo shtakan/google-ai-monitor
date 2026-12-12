@@ -3,6 +3,20 @@
 Все заметные изменения проекта. Формат — [Keep a Changelog](https://keepachangelog.com/ru/1.1.0/),
 версионирование — [Semantic Versioning](https://semver.org/lang/ru/).
 
+## [1.2.13] - 2026-12-12
+
+### Изменено
+
+- Встроенное расширение обновлено до **2.5.0**: TXT-роли
+  `USER:`/`ASSISTANT:` на всех 8 платформах, каталог моделей P1–P3
+  (144 → 121), live-фиксы AI Studio, DeepSeek, Qwen, Gemini, Claude и
+  Perplexity, clean-core Phase 6.
+- `build-pake-bundle.js` переведён на раскладку `core/<platform>/`;
+  порядок MAIN-world модулей соответствует `core/platforms/registry.json`.
+- Синхронизация расширения удаляет stale-файлы прошлых раскладок.
+
+Разрешения манифеста и desktop shell не менялись.
+
 ## [1.2.12] - 2026-12-10
 
 ### Изменено

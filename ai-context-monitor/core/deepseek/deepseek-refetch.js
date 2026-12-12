@@ -1,12 +1,12 @@
 // =============================================================================
-// core/deepseek-refetch.js — Step D.3 (декомпозиция core/deepseek-intercept.js).
+// core/deepseek/deepseek-refetch.js — Step D.3 (декомпозиция core/deepseek/deepseek-intercept.js).
 // K8: REFETCH/URL-ГИГИЕНА — СЕКЦИЯ 10 (гард перекрёста chat_session_id vs currentConvId:
 // convIdFromHistoryUrl, convIdFromCompletionBody, guardCheck) и СЕКЦИЯ 10B (хелперы
 // MERGE-дозапроса: collectHeaders, stripCacheParams, historyRefetchUrl, historyUrlForConv,
 // refetchFullHistory, scheduleHistoryRefetch) + таймер historyRefetchTimer.
 //
-// Кластер вынесен по образцу шагов D.1 (core/deepseek-diag.js) и D.2
-// (core/deepseek-netsync.js). Раньше обе части жили в ОДНОМ IIFE, поэтому кластер
+// Кластер вынесен по образцу шагов D.1 (core/deepseek/deepseek-diag.js) и D.2
+// (core/deepseek/deepseek-netsync.js). Раньше обе части жили в ОДНОМ IIFE, поэтому кластер
 // обращался к состоянию ядра по именам. Теперь у модуля свой IIFE, и состояние ядра
 // приходит через __bind(deps).
 //
@@ -40,8 +40,8 @@
 // оставшаяся секция ядра.
 //
 // Порядок подключения (core/background.js, registerSafe 'ai-cm-deepseek-intercept-v5',
-// document_start, world MAIN): utils/debug.ts -> core/deepseek-diag.js ->
-// core/deepseek-netsync.js -> ЭТОТ ФАЙЛ -> core/deepseek-intercept.js. До связки на
+// document_start, world MAIN): utils/debug.ts -> core/deepseek/deepseek-diag.js ->
+// core/deepseek/deepseek-netsync.js -> ЭТОТ ФАЙЛ -> core/deepseek/deepseek-intercept.js. До связки на
 // window.AiCmDeepseekRefetch лежит только __bind; после связки ядро раздаёт 7 из 9
 // функций форвардерами по прежним именам (convIdFromHistoryUrl, convIdFromCompletionBody,
 // guardCheck, collectHeaders, historyRefetchUrl, refetchFullHistory, scheduleHistoryRefetch —
@@ -54,7 +54,7 @@
 (function () {
   if (typeof window !== 'undefined' && window.AiCmDeepseekRefetch) return;
 
-  // Зависимости ядра. Заполняется один раз через __bind(...) из core/deepseek-intercept.js.
+  // Зависимости ядра. Заполняется один раз через __bind(...) из core/deepseek/deepseek-intercept.js.
   var D = null;
   var Fn = {};
 
@@ -139,7 +139,7 @@
   function guardCheck(reqConvId) {
     if (!reqConvId) return true;   // не удалось извлечь — пропускаем (не блокируем)
     if (reqConvId !== currentConvId) {
-      console.log('[deepseek-intercept] пропущен ответ (convId запроса ' + reqConvId + ' != текущий ' + currentConvId + ')');
+      aiCmDsRefetchLog('[deepseek-intercept] пропущен ответ (convId запроса ' + reqConvId + ' != текущий ' + currentConvId + ')');
       return false;
     }
     return true;
@@ -180,7 +180,7 @@
     historyRefetchTimer = setTimeout(function () {
       try {
         if (currentConvId && currentConvId !== lastLoadedConvId && lastAuthHeaders && (lastAuthHeaders.Authorization || lastAuthHeaders.authorization)) {
-          console.log('[deepseek-intercept] история не пришла после смены чата → тихий дозапрос по таймеру (convId=' + currentConvId + ')');
+          aiCmDsRefetchLog('[deepseek-intercept] история не пришла после смены чата → тихий дозапрос по таймеру (convId=' + currentConvId + ')');
           refetchFullHistory(historyRefetchUrl(), lastAuthHeaders, currentConvId);   // v11 (O-17): канонический URL
         }
       } catch (e) { swallowSoft(e, 'deepseek:scheduleHistoryRefetch'); }
@@ -202,3 +202,11 @@
   if (typeof window !== 'undefined') window.AiCmDeepseekRefetch = Fn;
   if (typeof module !== 'undefined' && module.exports) module.exports = Fn;
 }());
+
+// Гейт MAIN-диагностики: под aiCmDebug/«Подробными логами»
+// делает печать aiCmPageLog (utils/debug.js приходит первым в js[]); в песочницах
+// тестов без него — прежний console.log. Своих catch нет: aiCmPageLog не бросает.
+function aiCmDsRefetchLog() {
+  if (typeof aiCmPageLog === 'function') aiCmPageLog.apply(null, arguments);
+  else console.log.apply(console, arguments);
+}

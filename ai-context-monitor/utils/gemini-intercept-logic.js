@@ -837,6 +837,7 @@
       }
       var rec = { role, text };
       if (id !== null) rec.id = id;
+      if (role === "user" && Array.isArray(m.files) && m.files.length) rec.files = m.files;
       out.push(rec);
       prev = rec;
     }

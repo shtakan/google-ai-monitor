@@ -1,13 +1,13 @@
 // =============================================================================
-// core/deepseek-netsync.js — Step D.2 (декомпозиция core/deepseek-intercept.js).
+// core/deepseek/deepseek-netsync.js — Step D.2 (декомпозиция core/deepseek/deepseek-intercept.js).
 // СЕТЕВОЙ ДОЗАПРОС ИСТОРИИ В МОМЕНТ ЭКСПОРТА: СЕКЦИЯ 9C ядра (O-18, фаза 2) —
 // live-кэш ходов (liveTurnRecord), решение о дозапросе (netSyncNeeded), per-turn
 // выбор live/сеть при композиции файла (exportComposeTurns), приёмка сетевого
 // снимка в режиме экспорта (applyExportNetSnapshot), сам дозапрос с жёстким
 // таймаутом (exportNetSync) и мост window 'ai-cm-deepseek-net-sync'.
 //
-// Кластер вынесен из core/deepseek-intercept.js по образцу шага D.1
-// (core/deepseek-diag.js). Раньше обе части жили в ОДНОМ IIFE, поэтому кластер
+// Кластер вынесен из core/deepseek/deepseek-intercept.js по образцу шага D.1
+// (core/deepseek/deepseek-diag.js). Раньше обе части жили в ОДНОМ IIFE, поэтому кластер
 // обращался к состоянию ядра по именам. Теперь у модуля свой IIFE, и состояние
 // ядра приходит через __bind(deps).
 //
@@ -23,7 +23,7 @@
 // (ES3 Annex B) — урок D.1: горячий цикл FNV-хеша в with деградирует ~в 40 раз
 // (200×200 КБ: 81 мс вне with против 3309 мс в with; живой стенд o18-frag-resync
 // 1.3 с → 5.1 с при возврате таких тел в with). В K7 перебайтовых циклов нет:
-// хэширование живёт в PURE-зоне core/deepseek-diag.js (diagVerdict зовётся отсюда
+// хэширование живёт в PURE-зоне core/deepseek/deepseek-diag.js (diagVerdict зовётся отсюда
 // через форвардер ядра), а циклы K7 идут ПО ХОДАМ (единицы на экспорт), не по
 // байтам. Поэтому все 5 тел — BIND, а PURE держит только константы модуля.
 // Байтовая идентичность тел сохранена в обеих зонах.
@@ -40,8 +40,8 @@
 // и порядок ходов в файле перестал бы расти.
 //
 // Порядок подключения (core/background.js, registerSafe 'ai-cm-deepseek-intercept-v4',
-// document_start, world MAIN): utils/debug.ts -> core/deepseek-diag.js -> ЭТОТ ФАЙЛ ->
-// core/deepseek-intercept.js. До связки на window.AiCmDeepseekNetsync лежит только
+// document_start, world MAIN): utils/debug.ts -> core/deepseek/deepseek-diag.js -> ЭТОТ ФАЙЛ ->
+// core/deepseek/deepseek-intercept.js. До связки на window.AiCmDeepseekNetsync лежит только
 // __bind; после связки Fn заполнен 5 функциями, а ядро раздаёт 2 из них
 // форвардерами по прежним именам (liveTurnRecord, netSyncNeeded — function
 // declaration, хойстятся). Экспорт: window.AiCmDeepseekNetsync + module.exports.
@@ -50,7 +50,7 @@
 (function () {
   if (typeof window !== 'undefined' && window.AiCmDeepseekNetsync) return;
 
-  // Зависимости ядра. Заполняется один раз через __bind(...) из core/deepseek-intercept.js.
+  // Зависимости ядра. Заполняется один раз через __bind(...) из core/deepseek/deepseek-intercept.js.
   var D = null;
   var Fn = {};
 
@@ -131,14 +131,14 @@
         // Пробельный answer ответом не считается: пустая строка и одни пробелы — одно и то же.
         if (String(lv.answer || '').trim() === '' && String(t.answer || '').trim() !== '') {
           bump('LIVE-ANSWER-EMPTY');
-          console.log('[deepseek-intercept] экспорт: ход ' + String(id).slice(0, 8) +
+          aiCmDsNetsyncLog('[deepseek-intercept] экспорт: ход ' + String(id).slice(0, 8) +
             ' — live answer пуст, но сетевой ответ непустой (LIVE-ANSWER-EMPTY), берём сеть');
           continue;                                                  // остаётся сетевой текст
         }
         v = diagVerdict(lv.text, t.text);                            // lt=live, nt=net
         bump(v.verdict);
         if (v.verdict === 'MIDDLE-HOLE' || v.verdict === 'MIDDLE-HOLE-PARTIAL' || v.verdict === 'TAIL-CUT') {
-          console.log('[deepseek-intercept] экспорт: ход ' + String(id).slice(0, 8) + ' — сетевой текст полнее live (' +
+          aiCmDsNetsyncLog('[deepseek-intercept] экспорт: ход ' + String(id).slice(0, 8) + ' — сетевой текст полнее live (' +
             v.verdict + ', live=' + lv.text.length + ' net=' + t.text.length + '), берём сеть');
           continue;                                                  // остаётся сетевой текст
         }
@@ -156,7 +156,7 @@
           text: lv.text, answer: lv.answer, reasoning: lv.reasoning, modelSlug: lv.modelSlug,
           order: orderCounter++, ts: lv.ts, role: lv.role
         };
-        console.log('[deepseek-intercept] экспорт: ход ' + String(id).slice(0, 8) +
+        aiCmDsNetsyncLog('[deepseek-intercept] экспорт: ход ' + String(id).slice(0, 8) +
           ' есть только в live-базе (ONE-SIDE, сети нет) — в файл идёт live-текст ' + lv.text.length + ' симв.');
       }
     } catch (e) { swallowSoft(e, 'deepseek:exportComposeTurns'); }
@@ -175,7 +175,7 @@
         // Сети нет: авторитетно пустая история (SPA-созданный чат) — базу НЕ трогаем,
         // файл собирается live-путём, как и раньше. Маркер — в лог.
         netSyncStats.empty++;
-        console.log('[deepseek-intercept] экспорт: history_messages пуста (чат без истории в сети) → ' +
+        aiCmDsNetsyncLog('[deepseek-intercept] экспорт: history_messages пуста (чат без истории в сети) → ' +
           'файл из live-базы, ходов live=' + liveTurnOrder.length + ' (ONE-SIDE)');
         res.ok = false; res.reason = 'empty';
         res.verdicts = { 'ONE-SIDE': liveTurnOrder.length };
@@ -212,7 +212,7 @@
       } catch (eO22s1467) { /* ignore */ }
       emitBaseSnapshot(Math.max(lastBaseServerTokens || 0, sseRealtimeFinalTokens || 0), sseModelType || lastBaseChatMode);
       res.ok = turns > 0; res.reason = 'merged';
-      console.log('[deepseek-intercept] экспорт: сетевой дозапрос применён — ходов в базе=' + turns +
+      aiCmDsNetsyncLog('[deepseek-intercept] экспорт: сетевой дозапрос применён — ходов в базе=' + turns +
         ', вердикты=' + JSON.stringify(res.verdicts));
     } catch (e) {
       res.ok = false; res.reason = 'error';
@@ -255,7 +255,7 @@
       }
       var url = historyRefetchUrl();
       netSyncStats.fetched++;
-      console.log('[deepseek-intercept] экспорт: сетевой дозапрос истории (convId=' +
+      aiCmDsNetsyncLog('[deepseek-intercept] экспорт: сетевой дозапрос истории (convId=' +
         String(convId).slice(0, 8) + ', live-ходов=' + liveTurnOrder.length + ', снимок сети=' +
         (netSnapshotAt ? 'старше хода' : 'отсутствует') + ')');
       var p;
@@ -300,3 +300,11 @@
   if (typeof window !== 'undefined') window.AiCmDeepseekNetsync = Fn;
   if (typeof module !== 'undefined' && module.exports) module.exports = Fn;
 }());
+
+// Гейт MAIN-диагностики: под aiCmDebug/«Подробными логами»
+// делает печать aiCmPageLog (utils/debug.js приходит первым в js[]); в песочницах
+// тестов без него — прежний console.log. Своих catch нет: aiCmPageLog не бросает.
+function aiCmDsNetsyncLog() {
+  if (typeof aiCmPageLog === 'function') aiCmPageLog.apply(null, arguments);
+  else console.log.apply(console, arguments);
+}

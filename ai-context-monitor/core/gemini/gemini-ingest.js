@@ -1,5 +1,5 @@
 /**
- * core/gemini-ingest.js — ingest-кластер Gemini-перехватчика (Phase 3 step 12).
+ * core/gemini/gemini-ingest.js — ingest-кластер Gemini-перехватчика (Phase 3 step 12).
  *
  * ЧТО ЗДЕСЬ. Приём снимков базы (handleOuter, ingest), точка выхода снимка
  * (emitBaseSnapshot), разбор кадра в ходы (ingestAttachments, firstRc, logIdmap,
@@ -14,7 +14,7 @@
  * обязаны остаться с голыми идентификаторами. Связь с ядром — через объект связи,
  * который ядро передаёт в __bind (внутренняя переменная D).
  *
- * СВЯЗКА. Ядро зовёт window.AiCmGeminiIngest.__bind({...}) из core/gemini-intercept.js;
+ * СВЯЗКА. Ядро зовёт window.AiCmGeminiIngest.__bind({...}) из core/gemini/gemini-intercept.js;
  * состав объекта связи — tools/ingest-bind-contract.js: 13 функций значением,
  * 11 поздних алиасов, 41 живое состояние с геттером и сеттером, 7 только на чтение.
  * Обратно модуль отдаёт 16 функций (см. PUBLIC API ниже).
@@ -24,7 +24,7 @@
  * Тела функций и инициализаторы состояния не тронуты.
  *
  * ПОРЯДОК ПОДКЛЮЧЕНИЯ. В js[] core/background.js модуль идёт после
- * core/gemini-loader-scroll.js и перед core/gemini-intercept.js. При добавлении
+ * core/gemini/gemini-loader-scroll.js и перед core/gemini/gemini-intercept.js. При добавлении
  * сюда файла — бамп id регистрации: MV3 не перечитывает js[] под уже
  * зарегистрированным id.
  *
@@ -656,7 +656,15 @@
           }
         } catch (eSec) { /* ignore */ }
       }
-      messages.push({ role: (tm.role === 'user') ? 'user' : 'assistant', text: mtext, id: ids[mi] });
+      messages.push({
+        role: (tm.role === 'user') ? 'user' : 'assistant',
+        text: mtext,
+        id: ids[mi],
+        // D2: структурные вложения хода (для ленты и восстановления привязки).
+        files: (tm.role === 'user')
+          ? (Array.isArray(tm.ownFiles) ? tm.ownFiles : (Array.isArray(tm.files) ? tm.files : []))
+          : []
+      });
     }
     // v4x: санация мышления и строгий дедуп ПЕРЕД эмиссией и сохранением.
     // messageTexts/messageIds пересобираем из санированного messages, чтобы
@@ -830,6 +838,15 @@
     for (var i = 0; i < ids.length; i++) {
       var rec = turnsMap[ids[i]];
       if (!rec || rec.role !== 'user') continue;
+      // D2: у restored-ходов структурные files уже являются «своими» (лента хранит
+      // per-turn refs) — не прогоняем их через пуловую дельту и не затираем пустым pool.
+      if (rec.pageMode === 'restored' && Array.isArray(rec.files) && rec.files.length) {
+        rec.ownFiles = rec.files;
+        try {
+          window.AiCmGeminiFiles.gfEnqueueTurnFiles(fid, ids[i], rec.files);
+        } catch (eEnqRestored) { swallowSoft(eEnqRestored, 'gemini:enqueue-restored-files'); }
+        continue;
+      }
       items.push({
         id: ids[i],
         refs: (Array.isArray(rec.filePool) && rec.filePool.length) ? rec.filePool : []
@@ -849,6 +866,10 @@
     for (var k = 0; k < assigned.length; k++) {
       var item = assigned[k];
       if (!item || !item.id) continue;
+      // D2: собственные refs хода сохраняем в turnsMap — из них эмиссия кладёт
+      // files[] в detail.messages, а content.js пишет их в ленту.
+      var orec = turnsMap[item.id];
+      if (orec) orec.ownFiles = Array.isArray(item.own) ? item.own : [];
       try {
         window.AiCmGeminiFiles.gfEnqueueTurnFiles(fid, item.id, item.own || []);
       } catch (eEnq) { swallowSoft(eEnq, 'gemini:enqueueOwnedTurnFiles'); }
@@ -1442,17 +1463,30 @@
   }
 
       // ---- sanitizeRestoredTurn: очистка восстановленного хода ----
+  // D1 (Gemini SPA): сохранённую секцию [FILE:]/[IMAGE:] НЕ вырезаем. Лента уже
+  // содержит канонический текст хода; после SPA файловый модуль пуст, и стрип
+  // терял вложение из базы/экспорта до F5. Идемпотентность обеспечивает
+  // emitBaseSnapshot: при живых секциях он снимает старые и вклеивает новые.
   function sanitizeRestoredTurn(rt) {
+    // D2: лента нового формата несёт files[] на ход. Секции в тексте — производные,
+    // поэтому при наличии поля files снимаем их и пересоберём из refs на эмиссии
+    // (иначе старые/чужие [IMAGE:]/[FILE:] накапливаются с каждой загрузкой).
+    // Legacy-лента без files: текст сохраняем как есть (D1 safety до перезаписи).
+    var rawFiles = (rt && Array.isArray(rt.files)) ? rt.files : null;
+    var srcText = (rt && rt.text != null) ? String(rt.text) : '';
+    // Текст хода — не источник секций. Снимаем их всегда: refs приходят из files[]
+    // (новая лента) или из сети после загрузки, и эмиссия соберёт секции заново.
+    srcText = stripAttachmentSections(srcText);
     var arr = [{
       role: (rt && rt.role === 'user') ? 'user' : 'assistant',
-      text: stripAttachmentSections((rt && rt.text != null) ? String(rt.text) : ''),
+      text: srcText,
       id: (rt && rt.id != null) ? String(rt.id) : null
     }];
     var clean = sanitizeMessagesForEmit(arr);
     if (!clean || !clean.length) return null;
     var c = clean[0];
     if (!c || !c.text || !c.text.trim()) return null;
-    return { id: c.id, text: c.text, role: c.role, r1: (rt && rt.r1) || null };
+    return { id: c.id, text: c.text, role: c.role, r1: (rt && rt.r1) || null, files: rawFiles };
   }
 
       // ---- mergeRestoredTurns: слияние восстановленных ходов ----
@@ -1476,7 +1510,7 @@
       if (!clean) continue;
       var turnId = String(clean.id).replace(/_(user|assistant)$/, '');
       var rr1 = clean.r1 ? String(clean.r1).replace(/_(user|assistant)$/, '') : null;
-      missing.push({ id: clean.id, text: clean.text, role: clean.role, turnId: turnId, r1: rr1 });
+      missing.push({ id: clean.id, text: clean.text, role: clean.role, turnId: turnId, r1: rr1, files: clean.files || null });
     }
     if (!missing.length) {
       debugLog('log', '[gemini-restore] merged 0 missing ids (version=' + parserVersion + ')');
@@ -1488,7 +1522,7 @@
         text: m.text, modelName: '', order: maxOrder + 1 + i,
         pageMode: 'restored', ts: 0,
         role: (m.role === 'user') ? 'user' : 'assistant',
-        turnId: m.turnId, r1: m.r1, files: null
+        turnId: m.turnId, r1: m.r1, files: Array.isArray(m.files) ? m.files : null
       };
     }
     debugLog('log', '[gemini-restore] merged ' + missing.length + ' missing ids (version=' + parserVersion + ')');

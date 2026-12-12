@@ -1,5 +1,5 @@
 /**
- * core/deepseek-files.js — Step D.10 (Вариант B + A-лайт): асинхронная догрузка ТЕКСТА
+ * core/deepseek/deepseek-files.js — Step D.10 (Вариант B + A-лайт): асинхронная догрузка ТЕКСТА
  * вложений DeepSeek в MAIN-мире.
  *
  * Зачем: фрагмент типа FILE в history_messages/completion несёт только МЕТАДАННЫЕ файла
@@ -59,7 +59,7 @@
 (function () {
   if (typeof window !== 'undefined' && window.AiCmDeepseekFiles) return;
 
-  // Зависимости ядра. Заполняется ровно один раз через __bind(...) из core/deepseek-intercept.js.
+  // Зависимости ядра. Заполняется ровно один раз через __bind(...) из core/deepseek/deepseek-intercept.js.
   var D = null;
   var Fn = {};
 
@@ -122,7 +122,7 @@
   }
 
   // Полный сброс файлового состояния на смену разговора. Зовётся ядром через контракт
-  // __bind (resetFiles) из resetForNewConversation (core/deepseek-conv.js): текст и очередь
+  // __bind (resetFiles) из resetForNewConversation (core/deepseek/deepseek-conv.js): текст и очередь
   // вложений принадлежат ОДНОМУ чату и не переезжают в следующий. Заодно гасим отложенный
   // ре-эмит и ожидания экспорта — они относятся к прежнему разговору.
   function resetFiles() {
@@ -869,7 +869,7 @@
           turns: ids.length,
           applied: applied
         });
-        console.log('[deepseek-intercept] ✓ текст вложения: fileId=' + item.fileId +
+        aiCmDsFilesLog('[deepseek-intercept] ✓ текст вложения: fileId=' + item.fileId +
           ', символов=' + item.result.text.length + (item.result.truncated === true ? ' (обрезан)' : '') +
           ', ходов=' + ids.length + ', применено=' + applied);
         scheduleFilesEmit();
@@ -900,3 +900,11 @@
   if (typeof window !== 'undefined') window.AiCmDeepseekFiles = Fn;
   if (typeof module !== 'undefined' && module.exports) module.exports = Fn;
 }());
+
+// Гейт MAIN-диагностики: под aiCmDebug/«Подробными логами»
+// делает печать aiCmPageLog (utils/debug.js приходит первым в js[]); в песочницах
+// тестов без него — прежний console.log. Своих catch нет: aiCmPageLog не бросает.
+function aiCmDsFilesLog() {
+  if (typeof aiCmPageLog === 'function') aiCmPageLog.apply(null, arguments);
+  else console.log.apply(console, arguments);
+}

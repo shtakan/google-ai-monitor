@@ -1,5 +1,5 @@
 // =============================================================================
-// core/deepseek-net.js — Step D.7 (декомпозиция core/deepseek-intercept.js).
+// core/deepseek/deepseek-net.js — Step D.7 (декомпозиция core/deepseek/deepseek-intercept.js).
 // K9: NETWORK (СЕКЦИИ 11-12 ядра, строки 1411-1628 HEAD 9aca03a, 218 строк) —
 // сетевой слой сайта: обёртка window.fetch (СЕКЦИЯ 11: v5-тихий catch против ложного
 // unhandled rejection, копилка auth-заголовков lastAuthHeaders, история + MERGE-дозапрос,
@@ -7,9 +7,9 @@
 // обёртки XMLHttpRequest.prototype.open/send/setRequestHeader (СЕКЦИЯ 12: зеркало
 // fetch плюс setRequestHeader-копилка заголовков авторизации).
 //
-// Кластер вынесен по образцу шагов D.1 (core/deepseek-diag.js), D.2
-// (core/deepseek-netsync.js), D.3 (core/deepseek-refetch.js), D.4
-// (core/deepseek-parse.js), D.5 (core/deepseek-conv.js) и D.6 (core/deepseek-emit.js).
+// Кластер вынесен по образцу шагов D.1 (core/deepseek/deepseek-diag.js), D.2
+// (core/deepseek/deepseek-netsync.js), D.3 (core/deepseek/deepseek-refetch.js), D.4
+// (core/deepseek/deepseek-parse.js), D.5 (core/deepseek/deepseek-conv.js) и D.6 (core/deepseek/deepseek-emit.js).
 // Раньше все части жили в ОДНОМ IIFE, поэтому кластер обращался к состоянию ядра по
 // именам. Теперь у модуля свой IIFE, и зависимости ядра приходят через __bind(deps).
 //
@@ -55,10 +55,10 @@
 // parseSSE/consumeSseResponse/ingestModelSettings — K6 (СЕКЦИЯ 9).
 //
 // Порядок подключения (core/background.js, registerSafe 'ai-cm-deepseek-intercept-v9',
-// document_start, world MAIN): utils/debug.ts -> core/deepseek-diag.js ->
-// core/deepseek-netsync.js -> core/deepseek-refetch.js -> core/deepseek-parse.js ->
-// core/deepseek-conv.js -> core/deepseek-emit.js -> ЭТОТ ФАЙЛ ->
-// core/deepseek-intercept.js. До связки на window.AiCmDeepseekNet лежит только __bind.
+// document_start, world MAIN): utils/debug.ts -> core/deepseek/deepseek-diag.js ->
+// core/deepseek/deepseek-netsync.js -> core/deepseek/deepseek-refetch.js -> core/deepseek/deepseek-parse.js ->
+// core/deepseek/deepseek-conv.js -> core/deepseek/deepseek-emit.js -> ЭТОТ ФАЙЛ ->
+// core/deepseek/deepseek-intercept.js. До связки на window.AiCmDeepseekNet лежит только __bind.
 // Fn наружу не отдаёт ни одного тела: прежние имена кластера — window.fetch и
 // OriginalXHR.prototype.open/send/setRequestHeader — читает САЙТ, а не ядро, поэтому
 // форвардеров у D.7 нет вовсе (в отличие от D.1-D.6).
@@ -67,9 +67,14 @@
 (function () {
   if (typeof window !== 'undefined' && window.AiCmDeepseekNet) return;
 
-  // Зависимости ядра. Заполняется один раз через __bind(...) из core/deepseek-intercept.js.
+  // Зависимости ядра. Заполняется один раз через __bind(...) из core/deepseek/deepseek-intercept.js.
   var D = null;
   var Fn = {};
+  // D3: live-вложения. Completion-запрос несёт ref_file_ids, но имена/signed_path и
+  // id сообщения появляются только в history. После конца SSE дозапрашиваем историю —
+  // ingest разложит FILE-фрагменты в files-модуль (как при F5, без перезагрузки).
+  var pendingFileConvId = '';
+  var pendingFileTimer = null;
 
   // ---- PURE-зона: байтовые заголовки СЕКЦИЙ 11 и 12 (тела K9 читают состояние ядра) ----
   // ===== СЕКЦИЯ 11: ПЕРЕХВАТ FETCH (v5: тихий catch + устранение висячих Promise.reject) =====
@@ -112,6 +117,9 @@
             sseParentMessageId = payload.parent_message_id || null;
             sseThinkingEnabled = payload.thinking_enabled;        // сохраняем для getModelSlug
             completionConvId = payload.chat_session_id || '';
+            // D3: вложения есть — после конца потока дозапросим историю.
+            var liveRefIds = Array.isArray(payload.ref_file_ids) ? payload.ref_file_ids : [];
+            if (liveRefIds.length) armLiveFilesRefetch(completionConvId, liveRefIds.length);
           }
         } catch (e) { swallowSoft(e, 'deepseek:fetch-completion-body'); }
       }
@@ -139,7 +147,7 @@
                   var emptyMERGE = cs && cs.is_empty !== true && (!Array.isArray(bd.chat_messages) || bd.chat_messages.length === 0);
                   if (emptyMERGE && guardCheck(historyConvId)) {
                     if (diagOn()) diagHistRecord(json, 'fetch-history:emptyMERGE');   // O-18 (ИЗМЕРЕНИЕ)
-                    console.log('[deepseek-intercept] кеш MERGE → тихий дозапрос полной истории (без cache_version)');
+                    aiCmDsNetLog('[deepseek-intercept] кеш MERGE → тихий дозапрос полной истории (без cache_version)');
                     lastLoadedConvId = currentConvId;
                     refetchFullHistory(url, historyAuthHeaders, historyConvId);
                     return;
@@ -183,6 +191,37 @@
       return promise;
     };
   }
+
+  // D3: дозапрос истории после завершения потока при live-вложениях (ref_file_ids).
+  function armLiveFilesRefetch(convId, refCount) {
+    if (!convId || !refCount) return;
+    pendingFileConvId = convId;
+    if (pendingFileTimer) { clearTimeout(pendingFileTimer); pendingFileTimer = null; }
+    pendingFileTimer = setTimeout(function () {
+      try { refetchAfterLiveFiles(); } catch (eLiveTimer) { if (typeof swallowSoft === 'function') swallowSoft(eLiveTimer, 'deepseek:live-files-timer'); }
+    }, 20000);
+    try { if (typeof diagOn === 'function' && diagOn() && typeof diagMark === 'function') diagMark('live-files-pending', { conv: String(convId).slice(0, 8), files: refCount }); } catch (eLiveDiag) { if (typeof swallowSoft === 'function') swallowSoft(eLiveDiag, 'deepseek:live-files-diag'); }
+  }
+  function refetchAfterLiveFiles() {
+    var conv = pendingFileConvId;
+    pendingFileConvId = '';
+    if (pendingFileTimer) { clearTimeout(pendingFileTimer); pendingFileTimer = null; }
+    if (!conv || conv !== currentConvId) return;
+    try {
+      if (typeof diagMark === 'function') diagMark('live-files-refetch', { conv: String(conv).slice(0, 8) });
+      refetchFullHistory(lastHistoryUrl, lastAuthHeaders, conv);
+    } catch (eLiveRefetch) { swallowSoft(eLiveRefetch, 'deepseek:live-files-refetch'); }
+  }
+  try {
+    if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+      window.addEventListener('ai-cm-deepseek-sse-finished', function () {
+        if (!pendingFileConvId) return;
+        setTimeout(function () {
+          try { refetchAfterLiveFiles(); } catch (eLiveFin) { if (typeof swallowSoft === 'function') swallowSoft(eLiveFin, 'deepseek:live-files-finish'); }
+        }, 300);
+      });
+    }
+  } catch (eLiveBind) { if (typeof swallowSoft === 'function') swallowSoft(eLiveBind, 'deepseek:live-files-bind'); }
 
   if (originalXHROpen && originalXHRSend) {
     // Обёртка setRequestHeader — копим заголовки для повторного запроса при MERGE
@@ -239,6 +278,9 @@
             sseUserPrompt = payload.prompt || '';
             sseParentMessageId = payload.parent_message_id || null;
             sseThinkingEnabled = payload.thinking_enabled;
+            // D3: completions могут идти через XHR — тот же live-детект вложений.
+            var xhrRefIds = Array.isArray(payload.ref_file_ids) ? payload.ref_file_ids : [];
+            if (xhrRefIds.length) armLiveFilesRefetch(info.completionConvId, xhrRefIds.length);
           }
         } catch (e) { swallowSoft(e, 'deepseek:xhr-send'); }
       }
@@ -267,7 +309,7 @@
                   var emptyMERGE = csH && csH.is_empty !== true && (!Array.isArray(bdH.chat_messages) || bdH.chat_messages.length === 0);
                   if (emptyMERGE && guardCheck(info2.historyConvId)) {
                     if (diagOn()) diagHistRecord(jsonH, 'xhr-history:emptyMERGE');   // O-18 (ИЗМЕРЕНИЕ)
-                    console.log('[deepseek-intercept] кеш MERGE → тихий дозапрос полной истории (без cache_version)');
+                    aiCmDsNetLog('[deepseek-intercept] кеш MERGE → тихий дозапрос полной истории (без cache_version)');
                     lastLoadedConvId = currentConvId;
                     refetchFullHistory(loadUrl, info2.headers || {}, info2.historyConvId);
                     return;
@@ -301,3 +343,11 @@
   if (typeof window !== 'undefined') window.AiCmDeepseekNet = Fn;
   if (typeof module !== 'undefined' && module.exports) module.exports = Fn;
 }());
+
+// Гейт MAIN-диагностики: под aiCmDebug/«Подробными логами»
+// делает печать aiCmPageLog (utils/debug.js приходит первым в js[]); в песочницах
+// тестов без него — прежний console.log. Своих catch нет: aiCmPageLog не бросает.
+function aiCmDsNetLog() {
+  if (typeof aiCmPageLog === 'function') aiCmPageLog.apply(null, arguments);
+  else console.log.apply(console, arguments);
+}

@@ -1,5 +1,5 @@
 // core/pagination/pagination.js — Phase 3 шаг 10: кластер пагинации вынесен из
-// core/gemini-intercept.js (строки 1461–1570, 2612–2992, 2993–3035, 3037–3196,
+// core/gemini/gemini-intercept.js (строки 1461–1570, 2612–2992, 2993–3035, 3037–3196,
 // 3198–3275, 3277–3310) и живёт в отдельном модуле.
 //
 // ЧТО ЗДЕСЬ: весь цикл докачивания полной истории Gemini и всё, чем он
@@ -37,8 +37,8 @@
 // файлы build.mjs копирует в dist/ дословно. При появлении этого файла в entry —
 // читать этот комментарий снова.
 //
-// ПОРЯДОК ПОДКЛЮЧЕНИЯ: core/background.js, js[] — ПОСЛЕ core/gemini-sse.js и
-// ПЕРЕД core/gemini-intercept.js (модуль подключается раньше ядра, которое его
+// ПОРЯДОК ПОДКЛЮЧЕНИЯ: core/background.js, js[] — ПОСЛЕ core/gemini/gemini-sse.js и
+// ПЕРЕД core/gemini/gemini-intercept.js (модуль подключается раньше ядра, которое его
 // связывает). При добавлении сюда файла — бамп id регистрации (-v5 → -v6):
 // MV3 не перечитывает js[] под уже зарегистрированным id.
 //
@@ -172,7 +172,7 @@
 
   // v2.0 (Phase 3 step 5): метаданные RPC (captureHeadersFromInit/convIdFromBody/
   // rememberSiteMeta/buildActiveBodyWith/buildActiveBody/buildActiveUrl) уехали в
-  // core/gemini-rpc.js и приходят сюда через bind-алиасы в начале IIFE.
+  // core/gemini/gemini-rpc.js и приходят сюда через bind-алиасы в начале IIFE.
   function paginateLoop(token, depth) {
     // v68: сервер-авторитетный прогон — счётчики страницы/времени живут в paginationRun
     // (сброс при смене чата). Потолок ≤ 25 страниц ИЛИ 60с — при достижении база НЕполная + warn.
@@ -515,7 +515,7 @@
           reachedStart = false;
           debugLog('log', '[AI CM][completeness] oracle=incomplete reason=circular-mismatch' +
             ' firstHash=' + dbFirstHash + ' serverFirstHash=' + serverFirstHash + ' retries=' + retriesC73);
-          console.log('[AI CM][paginate] incomplete reason=circular-mismatch (added=' + added + ' всего=' + totalNow + ')');
+          aiCmPaginateLog('[AI CM][paginate] incomplete reason=circular-mismatch (added=' + added + ' всего=' + totalNow + ')');
           finishQuiet(false, 'circular-mismatch');
         } else {
           // H12 (A5b): scroll-top-proof удалён — циркулярный оракул; полнота только из серверно-авторитетных точек (ARCHITECTURE_STANDARDS.md)
@@ -895,3 +895,11 @@
   Fn.__bind = __bind;
   if (typeof window !== 'undefined') { window.AiCmGeminiPagination = Fn; }
 }());
+
+// Гейт MAIN-диагностики: под aiCmDebug/«Подробными логами»
+// делает печать aiCmPageLog (utils/debug.js приходит первым в js[]); в песочницах
+// тестов без него — прежний console.log. Своих catch нет: aiCmPageLog не бросает.
+function aiCmPaginateLog() {
+  if (typeof aiCmPageLog === 'function') aiCmPageLog.apply(null, arguments);
+  else console.log.apply(console, arguments);
+}
