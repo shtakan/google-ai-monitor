@@ -9,6 +9,7 @@
   var AF_TIMEOUT_MS = 15e3;
   var AF_EMIT_DEBOUNCE_MS = 250;
   var AF_DRAIN_TIMEOUT_MS = 5e3;
+  var AF_SITE = "aistudio";
   var AF_BODY_MAX = 8 * 1024 * 1024;
   var AF_DRIVE_BASE = "https://www.googleapis.com/drive/v3/files/";
   var AF_META_FIELDS = "id,name,mimeType,size";
@@ -501,11 +502,12 @@
       pending: afPendingCount(""),
       active: afActive,
       queued: afQueue.length,
-      texts: Object.keys(afText).length
+      texts: Object.keys(afText).length,
+      site: AF_SITE
     });
   }
   function afDrainRespond(requestId, detail) {
-    var payload = { requestId };
+    var payload = { requestId, site: AF_SITE };
     var keys = Object.keys(detail || {});
     for (var i = 0; i < keys.length; i++) payload[keys[i]] = detail[keys[i]];
     afDispatch("ai-cm-deepseek-files-drain-done", payload);
@@ -569,11 +571,15 @@
     afDrainWaiters.push(w);
   }
   if (typeof window !== "undefined" && typeof window.addEventListener === "function") {
-    window.addEventListener("ai-cm-deepseek-files-state-request", function() {
+    window.addEventListener("ai-cm-deepseek-files-state-request", function(ev) {
+      var d = afBridgeDetail(ev);
+      if (d && d.site && d.site !== AF_SITE) return;
       afStateRespond();
     });
     window.addEventListener("ai-cm-deepseek-files-drain", function(ev) {
-      afDrainHandle(afBridgeDetail(ev));
+      var d = afBridgeDetail(ev);
+      if (d && d.site && d.site !== AF_SITE) return;
+      afDrainHandle(d);
     });
   }
   function afReset(chatId) {

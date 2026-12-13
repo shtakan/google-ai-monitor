@@ -1,4 +1,59 @@
 (() => {
+  var PROACTIVE_THRESHOLDS = [70, 85, 95];
+  function normalizeProactiveThresholds(v) {
+    try {
+      if (!Array.isArray(v) || v.length < 3) return null;
+      var out = [];
+      for (var i = 0; i < 3; i++) {
+        var n = parseInt(v[i], 10);
+        if (isNaN(n) || n < 1 || n > 100) return null;
+        out.push(n);
+      }
+      if (!(out[0] < out[1] && out[1] < out[2])) return null;
+      return out;
+    } catch (e) {
+      return null;
+    }
+  }
+  function getProactiveThresholds() {
+    if (typeof chrome === "undefined" || !chrome.storage || !chrome.storage.local || typeof chrome.storage.local.get !== "function") {
+      return Promise.resolve(PROACTIVE_THRESHOLDS);
+    }
+    try {
+      return new Promise(function(resolve) {
+        chrome.storage.local.get(["aiCmProactiveThresholds"], function(data) {
+          try {
+            var raw = data && typeof data === "object" ? data.aiCmProactiveThresholds : void 0;
+            var t = normalizeProactiveThresholds(raw);
+            if (!t && raw !== void 0) {
+              try {
+                console.warn("[AI CM][thresholds] \u0431\u0438\u0442\u044B\u0435 aiCmProactiveThresholds \u2192 \u0434\u0435\u0444\u043E\u043B\u0442 [70,85,95]", raw);
+              } catch (eW) {
+                t = null;
+              }
+            }
+            resolve(t || PROACTIVE_THRESHOLDS);
+          } catch (eInner) {
+            resolve(PROACTIVE_THRESHOLDS);
+          }
+        });
+      });
+    } catch (e) {
+      return Promise.resolve(PROACTIVE_THRESHOLDS);
+    }
+  }
+  function pickProactiveThreshold(pct, firedSet, thresholds) {
+    if (typeof pct !== "number" || !isFinite(pct)) return null;
+    var list = thresholds && thresholds.length === 3 ? thresholds : PROACTIVE_THRESHOLDS;
+    var t = null;
+    for (var i = 0; i < list.length; i++) {
+      var cand = list[i];
+      if (pct >= cand && !(firedSet && typeof firedSet.has === "function" && firedSet.has(cand))) {
+        t = cand;
+      }
+    }
+    return t;
+  }
   var FLOOR_KEY_PREFIX = "ai-cm-gemini-floor";
   function floorStorageKey(convId, parserVersion) {
     return FLOOR_KEY_PREFIX + "-" + (parserVersion || "") + "-" + convId;
@@ -905,60 +960,6 @@
     var idleMs = nowMs - lastActivityAt;
     if (baseComplete && reachedStart && idleMs >= 6e4) return false;
     return true;
-  }
-  var PROACTIVE_THRESHOLDS = [70, 85, 95];
-  function normalizeProactiveThresholds(v) {
-    try {
-      if (!Array.isArray(v) || v.length < 3) return null;
-      var out = [];
-      for (var i = 0; i < 3; i++) {
-        var n = parseInt(v[i], 10);
-        if (isNaN(n) || n < 1 || n > 100) return null;
-        out.push(n);
-      }
-      if (!(out[0] < out[1] && out[1] < out[2])) return null;
-      return out;
-    } catch (e) {
-      return null;
-    }
-  }
-  function getProactiveThresholds() {
-    if (typeof chrome === "undefined" || !chrome.storage || !chrome.storage.local || typeof chrome.storage.local.get !== "function") {
-      return Promise.resolve(PROACTIVE_THRESHOLDS);
-    }
-    try {
-      return new Promise(function(resolve) {
-        chrome.storage.local.get(["aiCmProactiveThresholds"], function(data) {
-          try {
-            var raw = data && typeof data === "object" ? data.aiCmProactiveThresholds : void 0;
-            var t = normalizeProactiveThresholds(raw);
-            if (!t && raw !== void 0) {
-              try {
-                console.warn("[AI CM][thresholds] \u0431\u0438\u0442\u044B\u0435 aiCmProactiveThresholds \u2192 \u0434\u0435\u0444\u043E\u043B\u0442 [70,85,95]", raw);
-              } catch (eW) {
-              }
-            }
-            resolve(t || PROACTIVE_THRESHOLDS);
-          } catch (eInner) {
-            resolve(PROACTIVE_THRESHOLDS);
-          }
-        });
-      });
-    } catch (e) {
-      return Promise.resolve(PROACTIVE_THRESHOLDS);
-    }
-  }
-  function pickProactiveThreshold(pct, firedSet, thresholds) {
-    if (typeof pct !== "number" || !isFinite(pct)) return null;
-    var list = thresholds && thresholds.length === 3 ? thresholds : PROACTIVE_THRESHOLDS;
-    var t = null;
-    for (var i = 0; i < list.length; i++) {
-      var cand = list[i];
-      if (pct >= cand && !(firedSet && typeof firedSet.has === "function" && firedSet.has(cand))) {
-        t = cand;
-      }
-    }
-    return t;
   }
   var STREAM_MSGID_RE = /^(rc_[0-9a-f]+|r_[0-9a-f]+)$/;
   var STREAM_TURNID_RE = /^c_[0-9a-f]+$/;

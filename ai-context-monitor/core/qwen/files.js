@@ -8,6 +8,7 @@
   var QF_TIMEOUT_MS = 1e4;
   var QF_EMIT_DEBOUNCE_MS = 250;
   var QF_DRAIN_TIMEOUT_MS = 6e3;
+  var QF_SITE = "qwen";
   var QF_BODY_MAX = 8 * 1024 * 1024;
   var QF_PDF_MAX = 10 * 1024 * 1024;
   var QF_PDF_TIMEOUT_MS = 15e3;
@@ -231,7 +232,8 @@
           pending: qfPendingCount(),
           active: qfActive,
           queued: qfQueue.length,
-          texts: qfTextsCount()
+          texts: qfTextsCount(),
+          site: QF_SITE
         }
       }));
     } catch (eState) {
@@ -240,7 +242,7 @@
   }
   function qfDrainRespond(requestId, detail) {
     try {
-      var payload = { requestId };
+      var payload = { requestId, site: QF_SITE };
       var keys = Object.keys(detail || {});
       for (var i = 0; i < keys.length; i++) payload[keys[i]] = detail[keys[i]];
       if (typeof window === "undefined" || typeof window.dispatchEvent !== "function") return;
@@ -285,11 +287,15 @@
     qfDrainWaiters.push(w);
   }
   if (typeof window !== "undefined" && typeof window.addEventListener === "function") {
-    window.addEventListener("ai-cm-deepseek-files-state-request", function() {
+    window.addEventListener("ai-cm-deepseek-files-state-request", function(ev) {
+      var d = qfBridgeDetail(ev);
+      if (d && d.site && d.site !== QF_SITE) return;
       qfStateRespond();
     });
     window.addEventListener("ai-cm-deepseek-files-drain", function(ev) {
-      qfDrainHandle(qfBridgeDetail(ev));
+      var d = qfBridgeDetail(ev);
+      if (d && d.site && d.site !== QF_SITE) return;
+      qfDrainHandle(d);
     });
   }
   function qfFetchImpl() {

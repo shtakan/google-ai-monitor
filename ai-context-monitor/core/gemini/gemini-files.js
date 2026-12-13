@@ -9,6 +9,7 @@
   var GF_TIMEOUT_MS = 15e3;
   var GF_EMIT_DEBOUNCE_MS = 250;
   var GF_DRAIN_TIMEOUT_MS = 6e3;
+  var GF_SITE = "gemini";
   var GF_BODY_MAX = 16 * 1024 * 1024;
   var GF_PDF_MAX = 10 * 1024 * 1024;
   var GF_PDF_TIMEOUT_MS = 15e3;
@@ -286,7 +287,8 @@
           pending: gfPendingCount(),
           active: gfActive,
           queued: gfQueue.length,
-          texts: gfTextsCount()
+          texts: gfTextsCount(),
+          site: GF_SITE
         }
       }));
     } catch (eState) {
@@ -295,7 +297,7 @@
   }
   function gfDrainRespond(requestId, detail) {
     try {
-      var payload = { requestId };
+      var payload = { requestId, site: GF_SITE };
       var keys = Object.keys(detail || {});
       for (var i = 0; i < keys.length; i++) payload[keys[i]] = detail[keys[i]];
       if (typeof window === "undefined" || typeof window.dispatchEvent !== "function") return;
@@ -340,11 +342,15 @@
     gfDrainWaiters.push(w);
   }
   if (typeof window !== "undefined" && typeof window.addEventListener === "function") {
-    window.addEventListener("ai-cm-deepseek-files-state-request", function() {
+    window.addEventListener("ai-cm-deepseek-files-state-request", function(ev) {
+      var d = gfBridgeDetail(ev);
+      if (d && d.site && d.site !== GF_SITE) return;
       gfStateRespond();
     });
     window.addEventListener("ai-cm-deepseek-files-drain", function(ev) {
-      gfDrainHandle(gfBridgeDetail(ev));
+      var d = gfBridgeDetail(ev);
+      if (d && d.site && d.site !== GF_SITE) return;
+      gfDrainHandle(d);
     });
   }
   function gfAuthUserIndex() {

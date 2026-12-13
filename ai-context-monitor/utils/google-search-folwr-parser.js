@@ -1136,43 +1136,44 @@
       log: "kind=" + kind + " status=" + status + " ok=" + (ok ? 1 : 0) + " len=" + bodyLength + "B \u0445\u043E\u0434\u043E\u0432=+" + newTurns + " \u043A\u0443\u0440\u0441\u043E\u0440=" + (cursor ? "\u0435\u0441\u0442\u044C(" + (cursorRepeated ? "\u043F\u043E\u0432\u0442\u043E\u0440" : "\u043D\u043E\u0432\u044B\u0439") + ")" : "\u043D\u0435\u0442")
     };
   }
+  var googleFolwrUtils = {
+    countTurnContainers,
+    extractTurnsFromDocument,
+    mergeTurnsByKey,
+    extractContinuationToken,
+    mergeTurnsById,
+    mergeTurnsMonotone,
+    classifyFolwrContinuation,
+    // O-32: каноническая идентичность/форма хода — ОДИН источник правды для сетевого пути,
+    // DOM-добора перехватчика и DOM-пути адаптера (см. блок «O-32» ниже по файлу).
+    canonicalTurnKeyOf,
+    canonicalAnswerBody,
+    canonicalizeTurnForThread,
+    normalizeTurnKeyPart,
+    // O-32 (фикс A/C): префикс-терпимая идентичность хода и дедуп списка перед кэшем.
+    turnIdentityParts,
+    bodiesPrefixCompatible,
+    dedupeTurns,
+    // BUG-M: probe разрешён только по курсору истории; folif-mstk курсором не считается.
+    isHistoryCursor,
+    // BUG-G: A-only ход — вопрос из DOM-пузыря (эхо-валидация) и узкий fill-only добор
+    // userText по каноническому ключу; повторной копии алгоритма у адаптера/перехватчика нет.
+    resolveUserQuestionForTurn,
+    fillMissingUserText,
+    // BUG-J: порядок ходов по живому DOM — эталон направления для open-пути перехватчика.
+    orderTurnsByDom,
+    // O-45: общий рендер код-блоков (```lang … ```) и отбор узлов DOM-пути —
+    // переиспользуются адаптером (adapters/google-search-adapter.js) и тестами.
+    renderCodeBlock,
+    answerTextOf,
+    answerDomNodes,
+    isCodeBlockElement,
+    // BUG-08/фаза 4: эхо-обёртки GSA снимаются только на проекции файла.
+    stripGsaUserEcho,
+    stripGsaAssistantEcho
+  };
   if (typeof window !== "undefined") {
     window.parseGoogleFolwrOpen = parseGoogleFolwrOpen;
-    window.GoogleFolwrUtils = {
-      countTurnContainers,
-      extractTurnsFromDocument,
-      mergeTurnsByKey,
-      extractContinuationToken,
-      mergeTurnsById,
-      mergeTurnsMonotone,
-      classifyFolwrContinuation,
-      // O-32: каноническая идентичность/форма хода — ОДИН источник правды для сетевого пути,
-      // DOM-добора перехватчика и DOM-пути адаптера (см. блок «O-32» ниже по файлу).
-      canonicalTurnKeyOf,
-      canonicalAnswerBody,
-      canonicalizeTurnForThread,
-      normalizeTurnKeyPart,
-      // O-32 (фикс A/C): префикс-терпимая идентичность хода и дедуп списка перед кэшем.
-      turnIdentityParts,
-      bodiesPrefixCompatible,
-      dedupeTurns,
-      // BUG-M: probe разрешён только по курсору истории; folif-mstk курсором не считается.
-      isHistoryCursor,
-      // BUG-G: A-only ход — вопрос из DOM-пузыря (эхо-валидация) и узкий fill-only добор
-      // userText по каноническому ключу; повторной копии алгоритма у адаптера/перехватчика нет.
-      resolveUserQuestionForTurn,
-      fillMissingUserText,
-      // BUG-J: порядок ходов по живому DOM — эталон направления для open-пути перехватчика.
-      orderTurnsByDom,
-      // O-45: общий рендер код-блоков (```lang … ```) и отбор узлов DOM-пути —
-      // переиспользуются адаптером (adapters/google-search-adapter.js) и тестами.
-      renderCodeBlock,
-      answerTextOf,
-      answerDomNodes,
-      isCodeBlockElement,
-      // BUG-08/фаза 4: эхо-обёртки GSA снимаются только на проекции файла.
-      stripGsaUserEcho,
-      stripGsaAssistantEcho
-    };
+    window.GoogleFolwrUtils = googleFolwrUtils;
   }
 })();
