@@ -76,6 +76,9 @@ fn create_main_window(app: &AppHandle, visible: bool) -> tauri::Result<WebviewWi
     .user_agent(USER_AGENT)
     .additional_browser_args(PAKE_BROWSER_ARGS)
     .initialization_script(EXTENSION_BUNDLE)
+    // Keep WebView2's HTML5 drag-and-drop path instead of Tauri's OS-level
+    // handler; without this, file drops never reach the page on Windows.
+    .disable_drag_drop_handler()
     .on_navigation(move |url| {
         if is_updater_route(url) {
             let app = app_for_nav.clone();
