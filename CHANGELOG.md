@@ -3,6 +3,17 @@
 Все заметные изменения проекта. Формат — [Keep a Changelog](https://keepachangelog.com/ru/1.1.0/),
 версионирование — [Semantic Versioning](https://semver.org/lang/ru/).
 
+## [1.2.15] - 2026-12-15
+
+### Изменено
+
+- Исправлен drag-and-drop файлов и изображений в чат: добавлен
+  `.disable_drag_drop_handler()` в цепочке `WebviewWindowBuilder`, чтобы Tauri
+  не перехватывал HTML5 drop.
+- Встроенное расширение обновлено до **2.5.2**: полнота истории и badge на
+  Gemini, инициализация ChatGPT/Claude, lifecycle виджета Gemini. Разрешения
+  не менялись.
+
 ## [1.2.14] - 2026-12-13
 
 ### Изменено

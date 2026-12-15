@@ -11,8 +11,8 @@ Pake 3.x был прежней оболочкой и остаётся рефер
 - **Репозиторий расширения:** [shtakan/ai-context-monitor](https://github.com/shtakan/ai-context-monitor)
 - **Стек:** Tauri 2.12.7 (Rust, WebView2); Node.js собирает бандл и updater-UI
 - **Платформа:** Windows (MSI-установщик, WebView2 Runtime)
-- **Текущая версия:** 1.2.14 - см. [CHANGELOG.md](CHANGELOG.md)
-- **Bundled extension:** 2.5.1 — AI Context Monitor, см. [manifest.json](ai-context-monitor/manifest.json)
+- **Текущая версия:** 1.2.15 - см. [CHANGELOG.md](CHANGELOG.md)
+- **Bundled extension:** 2.5.2 — AI Context Monitor, см. [manifest.json](ai-context-monitor/manifest.json)
 
 ## Установка
 
